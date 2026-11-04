@@ -1,0 +1,29 @@
+# Local IDE state and build caches
+.idea/
+*.iml
+**/.gradle/
+**/.gradle-user-home/
+**/.kotlin/
+**/.tools/
+**/build/
+**/.externalNativeBuild/
+**/.cxx/
+
+# Machine configuration and credentials
+**/local.properties
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.jks
+*.keystore
+!**/debug.keystore.example
+
+# Generated runtime logs and packaged deliverables
+*.log
+/P1/deliverables/
+/P1/README.zh-CN.md
+
+# Operating system files
+.DS_Store
+Thumbs.db
