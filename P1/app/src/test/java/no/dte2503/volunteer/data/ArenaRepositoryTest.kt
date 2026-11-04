@@ -199,6 +199,57 @@ class ArenaRepositoryTest {
         assertEquals(1, store.state.value.demoCheckIns.size)
     }
 
+    @Test fun paddedDemoQrUsesTheSameSavedCheckIn() = runTest {
+        val store = MemoryStore(LocalState(sessionMode = SessionMode.DEMO))
+        val repo = repository(store, MutableStateFlow(false))
+        val first = repo.checkIn("  ${MockRepository.demoQr}\n")
+        val second = repo.checkIn(MockRepository.demoQr)
+        assertEquals(first.id, second.id)
+        assertTrue(second.duplicate)
+        assertEquals(setOf(MockRepository.demoQr), store.state.value.demoCheckIns.keys)
+    }
+
+    @Test fun remoteQrForAnotherAssignedShiftIsValidatedByTheServer() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val repo = repository(store, MutableStateFlow(true), backend)
+        repo.signIn("volunteer@example.org", "password")
+        val qr = MockRepository.demoQr.replace("narvik-morning", "second-assigned-shift")
+        repo.checkIn(" $qr ")
+        assertEquals(qr, backend.lastQr)
+        assertTrue(store.state.value.demoCheckIns.isEmpty())
+    }
+
+    @Test fun offlineAndSignedOutCheckInsNeverReachBackend() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val online = MutableStateFlow(true)
+        val repo = repository(store, online, backend)
+        assertTrue(runCatching { repo.checkIn(MockRepository.demoQr) }.isFailure)
+        repo.signIn("volunteer@example.org", "password")
+        online.value = false
+        assertTrue(runCatching { repo.checkIn(MockRepository.demoQr) }.isFailure)
+        assertNull(backend.lastQr)
+    }
+
+    @Test fun remoteIncidentFailureKeepsDraftAndSuccessClearsIt() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val repo = repository(store, MutableStateFlow(true), backend)
+        repo.signIn("volunteer@example.org", "password")
+        val draft = IncidentDraft(description = "  Missing accessible route sign  ")
+        repo.saveDraft(draft)
+        backend.failWrites = true
+        assertTrue(runCatching { repo.submitIncident(draft, null, null) }.exceptionOrNull() is IOException)
+        assertEquals(draft, store.state.value.incidentDraft)
+        backend.failWrites = false
+        val receipt = repo.submitIncident(draft, null, null)
+        assertEquals("incident-test", receipt.id)
+        assertEquals("Missing accessible route sign", backend.lastIncident!!.description)
+        assertEquals(IncidentDraft(), store.state.value.incidentDraft)
+        assertTrue(store.state.value.demoIncidents.isEmpty())
+    }
+
     @Test fun failedDiskCommitDoesNotPublishTaskProgress() = runTest {
         val store = MemoryStore(LocalState(sessionMode = SessionMode.DEMO))
         val repo = repository(store, MutableStateFlow(false))
@@ -321,6 +372,16 @@ private class FakeBackend : VolunteerRepository {
         data = data.copy(conversations = data.conversations.filterNot { it.taskId == taskId } + updated)
         return updated
     }
-    override suspend fun checkIn(payload: String): CheckInResult = error("Unused")
-    override suspend fun submitIncident(draft: IncidentDraft, photoBytes: ByteArray?, photoMimeType: String?): IncidentReceipt = error("Unused")
+    var lastQr: String? = null
+    var lastIncident: IncidentDraft? = null
+    override suspend fun checkIn(payload: String): CheckInResult {
+        if (failWrites) throw IOException("Service unavailable")
+        lastQr = payload
+        return CheckInResult("checkin-test", "2026-11-05T10:00:00Z", false)
+    }
+    override suspend fun submitIncident(draft: IncidentDraft, photoBytes: ByteArray?, photoMimeType: String?): IncidentReceipt {
+        if (failWrites) throw IOException("Service unavailable")
+        lastIncident = draft
+        return IncidentReceipt("incident-test", "2026-11-05T10:00:00Z", null)
+    }
 }

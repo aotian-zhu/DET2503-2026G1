@@ -60,6 +60,50 @@ class SupabaseVolunteerRepository(private val client: SupabaseClient) : Voluntee
         "check_in_with_qr", buildJsonObject { put("qr_payload", payload) },
     ).decodeSingle<CheckInDto>().toModel()
 
+    override suspend fun loadResultPhoto(path: String): ByteArray = client.storage.from("task-results").downloadAuthenticated(path)
+
+    override suspend fun loadTaskSubmissions(): List<TaskSubmission> = try {
+        client.from("task_submissions").select().decodeList<SubmissionDto>().map { it.toModel() }
+    } catch (error: io.github.jan.supabase.postgrest.exception.PostgrestRestException) {
+        if (error.code in listOf("42P01", "PGRST205")) throw ResultsNotDeployedException()
+        throw error
+    }
+
+    override suspend fun submitTaskResult(taskId: String, draft: TaskResultDraft, photoBytes: ByteArray?, photoMimeType: String?): TaskSubmission {
+        // 上传前查回不确定的首次提交，避免重复附件。
+        loadTaskSubmissions().firstOrNull { it.id == draft.id }?.let {
+            require(it.taskId == taskId) { "This submission ID belongs to another task." }
+            return it
+        }
+        val userId = requireNotNull(signedInUserId)
+        val path = photoBytes?.let { bytes ->
+            val extension = when (photoMimeType) { "image/png" -> "png"; "image/webp" -> "webp"; else -> "jpg" }
+            "$userId/${draft.id}/${UUID.randomUUID()}.$extension".also {
+                client.storage.from("task-results").upload(it, bytes) { upsert = false; contentType = io.ktor.http.ContentType.parse(requireNotNull(photoMimeType)) }
+            }
+        }
+        try {
+            val result = client.postgrest.rpc("submit_task_result", buildJsonObject {
+                put("result_id", draft.id); put("result_task_id", taskId); put("result_description", draft.description.trim())
+                path?.let { put("result_photo_path", it) }
+            }).decodeSingle<SubmissionDto>().toModel()
+            if (path != null && result.photoPath != path) runCatching { client.storage.from("task-results").delete(path) }
+            return result
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            val recovered = runCatching { loadTaskSubmissions().firstOrNull { it.id == draft.id } }.getOrNull()
+            if (recovered != null) {
+                if (path != null && recovered.photoPath != path) runCatching { client.storage.from("task-results").delete(path) }
+                return recovered
+            }
+            // 仅明确校验回滚时清理；超时可能已提交，不能删除引用图片。
+            if (path != null && (error as? io.github.jan.supabase.postgrest.exception.PostgrestRestException)?.code == "P0001") {
+                runCatching { client.storage.from("task-results").delete(path) }
+            }
+            throw error
+        }
+    }
+
     override suspend fun submitIncident(draft: IncidentDraft, photoBytes: ByteArray?, photoMimeType: String?): IncidentReceipt {
         val userId = requireNotNull(client.auth.currentUserOrNull()).id
         val photoPath = photoBytes?.let {
@@ -92,4 +136,7 @@ class SupabaseVolunteerRepository(private val client: SupabaseClient) : Voluntee
 @Serializable private data class MessageDto(val id: String, val sender: String, val body: String, @SerialName("sent_at") val sentAt: String, @SerialName("is_from_volunteer") val isFromVolunteer: Boolean) { fun toModel() = ChatMessage(id, sender, body, sentAt.formatTime(), isFromVolunteer) }
 @Serializable private data class CheckInDto(val id: String, @SerialName("checked_in_at") val checkedInAt: String, val duplicate: Boolean) { fun toModel() = CheckInResult(id, checkedInAt, duplicate) }
 @Serializable private data class IncidentDto(val id: String, @SerialName("submitted_at") val submittedAt: String, @SerialName("photo_path") val photoPath: String? = null) { fun toModel() = IncidentReceipt(id, submittedAt, photoPath) }
+@Serializable private data class SubmissionDto(val id: String, @SerialName("task_id") val taskId: String, val description: String, @SerialName("photo_path") val photoPath: String? = null, @SerialName("submitted_at") val submittedAt: String, val status: ReviewStatus, val feedback: String? = null, @SerialName("reviewed_at") val reviewedAt: String? = null) {
+    fun toModel() = TaskSubmission(id, taskId, description, photoPath, submittedAt, status, feedback, reviewedAt)
+}
 private fun String.formatTime() = substringAfter('T', this).take(5)

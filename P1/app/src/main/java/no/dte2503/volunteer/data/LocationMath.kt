@@ -19,9 +19,10 @@ fun tasksByDistance(tasks: List<VolunteerTask>, position: GeoPointData?) = tasks
 
 fun formatDistance(metres: Float): String = if (metres < 1000) "${metres.roundToInt()} m" else String.format(Locale.UK, "%.1f km", metres / 1000)
 
-fun validateCheckIn(payload: String, shiftId: String) {
+fun validateCheckIn(payload: String, shiftId: String?) {
     val parts = payload.trim().split(':')
     require(parts.size == 5 && parts[0] == "arena-checkin" && parts[1] == "v1") { "This is not an Arena Companion checkpoint code." }
-    require(parts[2] == shiftId) { "This checkpoint belongs to another shift." }
+    require(parts[2].isNotBlank()) { "The checkpoint code is incomplete." }
+    require(shiftId == null || parts[2] == shiftId) { "This checkpoint belongs to another shift." }
     require(runCatching { java.util.UUID.fromString(parts[3]) }.isSuccess && parts[4].isNotBlank()) { "The checkpoint code is incomplete." }
 }

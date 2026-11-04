@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-data class RefreshStatus(val refreshing: Boolean = false, val syncError: String? = null, val weatherError: String? = null)
+class ResultsNotDeployedException : IllegalStateException("Task results require supabase/migrations/task_results.sql.")
+
+data class RefreshStatus(val refreshing: Boolean = false, val syncError: String? = null, val weatherError: String? = null, val resultsError: String? = null)
 
 class ArenaRepository(
     private val store: LocalStore,
@@ -44,6 +46,7 @@ class ArenaRepository(
             saved.copy(sessionMode = SessionMode.REMOTE, activeUserId = fresh.profile.id, accounts = saved.accounts + (fresh.profile.id to account))
         }
         mutableRefresh.value = mutableRefresh.value.copy(syncError = null)
+        loadResultsLocked()
     }
 
     suspend fun signOut() = operationMutex.withLock {
@@ -67,6 +70,7 @@ class ArenaRepository(
             val task = requireNotNull(saved.activeData?.tasks?.firstOrNull { it.id == taskId }) { "This task is no longer assigned to you." }
             val status = change(task.status)
             if (status == task.status) return@update saved
+            check(status == TaskStatus.DONE || saved.submissions.filter { it.taskId == taskId }.maxByOrNull { it.submittedAt }?.status !in listOf(ReviewStatus.SUBMITTED, ReviewStatus.APPROVED)) { "A submitted or approved result prevents reopening this task." }
             val event = TaskUpdate(UUID.randomUUID().toString(), task.id, task.title, task.status, status, System.currentTimeMillis())
             updateActive(saved) { data ->
                 data.copy(tasks = data.tasks.map { if (it.id == taskId) it.copy(status = status) else it })
@@ -156,15 +160,17 @@ class ArenaRepository(
 
     suspend fun checkIn(payload: String): CheckInResult = operationMutex.withLock {
         val saved = local.value
-        validateCheckIn(payload, requireNotNull(saved.activeData).shift.id)
+        check(saved.sessionMode != SessionMode.NONE) { "Open a volunteer session first." }
+        val code = payload.trim()
+        validateCheckIn(code, if (saved.sessionMode == SessionMode.REMOTE) null else requireNotNull(saved.activeData).shift.id)
         if (saved.sessionMode == SessionMode.REMOTE) {
             requireOnlineAction()
-            return@withLock requireNotNull(remote).checkIn(payload)
+            return@withLock requireNotNull(remote).checkIn(code)
         }
-        require(payload == MockRepository.demoQr) { "Use the checkpoint code for this demo shift." }
-        saved.demoCheckIns[payload]?.let { return@withLock it.copy(duplicate = true) }
+        require(code == MockRepository.demoQr) { "Use the checkpoint code for this demo shift." }
+        saved.demoCheckIns[code]?.let { return@withLock it.copy(duplicate = true) }
         val result = CheckInResult(UUID.randomUUID().toString(), Instant.now().toString(), false)
-        store.update { it.copy(demoCheckIns = it.demoCheckIns + (payload to result)) }
+        store.update { it.copy(demoCheckIns = it.demoCheckIns + (code to result)) }
         result
     }
 
@@ -190,6 +196,86 @@ class ArenaRepository(
         }
         saveDraft(IncidentDraft())
         receipt
+    }
+
+    suspend fun saveResultDraft(taskId: String, description: String, photoUri: String?) {
+        val owner = local.value
+        operationMutex.withLock {
+            check(local.value.sessionMode == owner.sessionMode && local.value.activeUserId == owner.activeUserId) { "The account changed. Open your task again." }
+            require(description.length <= 2000) { "Use no more than 2000 characters." }
+            check(owner.sessionMode != SessionMode.NONE) { "Open a volunteer session first." }
+            require(owner.activeData?.tasks?.any { it.id == taskId } == true) { "This task is no longer assigned to you." }
+            val draft = (local.value.resultDrafts[taskId] ?: TaskResultDraft(UUID.randomUUID().toString())).copy(description = description, photoUri = photoUri)
+            store.update { updateResults(it, it.resultDrafts + (taskId to draft), it.submissions) }
+        }
+    }
+
+    suspend fun submitTaskResult(taskId: String, bytes: ByteArray?, mime: String?) = operationMutex.withLock {
+        val saved = local.value
+        check(saved.sessionMode != SessionMode.NONE) { "Open a volunteer session first." }
+        val draft = requireNotNull(saved.resultDrafts[taskId]) { "Save a result description first." }
+        require(draft.description.trim().length in 3..2000) { "Describe your result using 3–2000 characters." }
+        require(saved.activeData?.tasks?.any { it.id == taskId && it.status == TaskStatus.DONE } == true) { "Complete this assigned task first." }
+        require((draft.photoUri == null) == (bytes == null)) { "Choose the attached photo again or remove it." }
+        if (bytes != null) {
+            require(bytes.size in 1..5_242_880 && mime in listOf("image/jpeg", "image/png", "image/webp")) { "Choose one JPEG, PNG or WebP photo up to 5 MB." }
+        }
+        val remoteMode = saved.sessionMode == SessionMode.REMOTE
+        val result: TaskSubmission
+        if (remoteMode) {
+            check(online.value) { "Connect to submit. Your task result draft stays saved." }
+            val backend = requireNotNull(remote)
+            check(backend.restoreSession() && backend.signedInUserId == saved.activeUserId) { "Sign in again to submit this result." }
+            val pending = saved.activeAccount?.pendingTaskStatuses?.get(taskId)
+            if (pending != null) {
+                backend.updateTaskStatus(taskId, pending)
+                store.update { current ->
+                    val id = requireNotNull(current.activeUserId)
+                    val account = requireNotNull(current.accounts[id])
+                    current.copy(accounts = current.accounts + (id to account.copy(pendingTaskStatuses = account.pendingTaskStatuses - taskId)))
+                }
+            }
+            // 服务端先按 UUID 处理不确定重试，再校验最新审核状态。
+            result = backend.submitTaskResult(taskId, draft, bytes, mime)
+        } else {
+            val latest = saved.submissions.filter { it.taskId == taskId }.maxByOrNull { it.submittedAt }
+            check(latest == null || latest.status == ReviewStatus.CHANGES_REQUESTED) { "This result is already submitted or approved." }
+            val path = bytes?.let { requireNotNull(photos).save(draft.id, it, requireNotNull(mime)) }
+            result = TaskSubmission(draft.id, taskId, draft.description.trim(), path, Instant.now().toString())
+        }
+        store.update { current -> updateResults(current, current.resultDrafts - taskId, current.submissions.filterNot { it.id == result.id } + result) }
+        if (remoteMode) loadResultsLocked()
+    }
+
+    suspend fun loadResultPhoto(submissionId: String): ByteArray = operationMutex.withLock {
+        val saved = local.value
+        val result = requireNotNull(saved.submissions.firstOrNull { it.id == submissionId }) { "This result is not in your saved history." }
+        val path = requireNotNull(result.photoPath)
+        if (saved.sessionMode == SessionMode.REMOTE) {
+            check(online.value) { "Connect to view your private photo." }
+            val backend = requireNotNull(remote)
+            check(backend.restoreSession() && backend.signedInUserId == saved.activeUserId) { "Sign in again to view this photo." }
+            backend.loadResultPhoto(path)
+        } else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { java.io.File(path).readBytes() }
+    }
+
+    private fun updateResults(saved: LocalState, drafts: Map<String, TaskResultDraft>, results: List<TaskSubmission>): LocalState {
+        if (saved.sessionMode == SessionMode.DEMO) return saved.copy(demoResultDrafts = drafts, demoSubmissions = results)
+        val id = requireNotNull(saved.activeUserId)
+        val account = requireNotNull(saved.accounts[id])
+        return saved.copy(accounts = saved.accounts + (id to account.copy(resultDrafts = drafts, submissions = results)))
+    }
+
+    private suspend fun loadResultsLocked() {
+        try {
+            val results = requireNotNull(remote).loadTaskSubmissions()
+            store.update { updateResults(it, it.resultDrafts, results) }
+            mutableRefresh.value = mutableRefresh.value.copy(resultsError = null)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            val code = (error as? io.github.jan.supabase.postgrest.exception.PostgrestRestException)?.code
+            mutableRefresh.value = mutableRefresh.value.copy(resultsError = if (code in listOf("42P01", "PGRST205", "PGRST202") || error is ResultsNotDeployedException) "Task results unavailable. Deploy supabase/migrations/task_results.sql, then refresh." else "Task result history could not refresh. Saved history and drafts are kept; refresh to retry.")
+        }
     }
 
     // Foreground sync replays idempotent task/read writes before fetching a new snapshot.
@@ -219,6 +305,7 @@ class ArenaRepository(
                             saved.copy(accounts = saved.accounts + (userId to current.copy(pendingReadIds = current.pendingReadIds - id)))
                         }
                     }
+                    loadResultsLocked()
                     val fresh = backend.loadVolunteerData()
                     check(fresh.profile.id == userId) { "The account changed. Please sign in again." }
                     store.update { saved ->

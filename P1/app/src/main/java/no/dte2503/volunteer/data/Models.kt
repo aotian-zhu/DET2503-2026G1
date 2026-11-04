@@ -24,6 +24,10 @@ data class TaskWithDistance(val task: VolunteerTask, val distanceMetres: Float?)
 @Serializable data class IncidentReceipt(val id: String, val submittedAt: String, val photoPath: String?)
 @Serializable data class SavedIncident(val draft: IncidentDraft, val receipt: IncidentReceipt)
 @Serializable data class VolunteerData(val profile: VolunteerProfile, val shift: Shift, val locations: List<ServiceLocation>, val tasks: List<VolunteerTask>, val announcements: List<Announcement>, val conversations: List<TaskConversation>)
+@Serializable data class TaskResultDraft(val id: String, val description: String = "", val photoUri: String? = null)
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@Serializable enum class ReviewStatus { @kotlinx.serialization.SerialName("PENDING") @kotlinx.serialization.json.JsonNames("SUBMITTED") SUBMITTED, APPROVED, CHANGES_REQUESTED }
+@Serializable data class TaskSubmission(val id: String, val taskId: String, val description: String, val photoPath: String? = null, val submittedAt: String, val status: ReviewStatus = ReviewStatus.SUBMITTED, val feedback: String? = null, val reviewedAt: String? = null)
 @Serializable enum class SessionMode { NONE, DEMO, REMOTE }
 @Serializable enum class ThemeMode { SYSTEM, LIGHT, DARK }
 @Serializable data class WeatherSnapshot(val temperatureC: Double, val feelsLikeC: Double, val windKmh: Double, val weatherCode: Int, val observedAt: String, val fetchedAtMillis: Long)
@@ -35,6 +39,8 @@ data class TaskWithDistance(val task: VolunteerTask, val distanceMetres: Float?)
     val data: VolunteerData,
     val pendingTaskStatuses: Map<String, TaskStatus> = emptyMap(),
     val pendingReadIds: Set<String> = emptySet(),
+    val resultDrafts: Map<String, TaskResultDraft> = emptyMap(),
+    val submissions: List<TaskSubmission> = emptyList(),
     val incidentDraft: IncidentDraft = IncidentDraft(),
     val messageDrafts: Map<String, String> = emptyMap(),
     val taskUpdates: List<TaskUpdate> = emptyList(),
@@ -50,6 +56,8 @@ data class TaskWithDistance(val task: VolunteerTask, val distanceMetres: Float?)
     val accounts: Map<String, CachedAccount> = emptyMap(),
     val demoCheckIns: Map<String, CheckInResult> = emptyMap(),
     val demoIncidents: List<SavedIncident> = emptyList(),
+    val demoResultDrafts: Map<String, TaskResultDraft> = emptyMap(),
+    val demoSubmissions: List<TaskSubmission> = emptyList(),
     val demoIncidentDraft: IncidentDraft = IncidentDraft(),
     val demoMessageDrafts: Map<String, String> = emptyMap(),
     val weather: WeatherSnapshot? = null,
@@ -66,6 +74,8 @@ data class TaskWithDistance(val task: VolunteerTask, val distanceMetres: Float?)
         SessionMode.DEMO -> demoMessageDrafts
         SessionMode.NONE -> emptyMap()
     }
+    val resultDrafts get() = if (sessionMode == SessionMode.REMOTE) activeAccount?.resultDrafts.orEmpty() else if (sessionMode == SessionMode.DEMO) demoResultDrafts else emptyMap()
+    val submissions get() = if (sessionMode == SessionMode.REMOTE) activeAccount?.submissions.orEmpty() else if (sessionMode == SessionMode.DEMO) demoSubmissions else emptyList()
     val pendingCount get() = if (sessionMode == SessionMode.REMOTE) activeAccount?.let { it.pendingTaskStatuses.size + it.pendingReadIds.size } ?: 0 else 0
     val taskUpdates get() = if (sessionMode == SessionMode.REMOTE) activeAccount?.taskUpdates.orEmpty() else demoTaskUpdates
     val arrivalLocationId get() = if (sessionMode == SessionMode.REMOTE) activeAccount?.arrivalLocationId else demoArrivalLocationId

@@ -67,6 +67,9 @@ data class AppUiState(
     val taskUpdates: List<TaskUpdate> = emptyList(),
     val pendingTaskIds: Set<String> = emptySet(),
     val lastSyncedAtMillis: Long? = null,
+    val resultDrafts: Map<String, TaskResultDraft> = emptyMap(),
+    val submissions: List<TaskSubmission> = emptyList(),
+    val resultsError: String? = null,
     val deviceChecks: Map<String, DeviceTestObservation> = emptyMap(),
 ) {
     val locationIsPreview get() = isDemoMode && demoWalkPointId != null
@@ -108,6 +111,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             taskUpdates = saved.taskUpdates,
             pendingTaskIds = if (saved.sessionMode == SessionMode.REMOTE) saved.activeAccount?.pendingTaskStatuses?.keys.orEmpty() else emptySet(),
             lastSyncedAtMillis = saved.activeAccount?.lastSyncedAtMillis,
+            resultDrafts = saved.resultDrafts, submissions = saved.submissions,
+            resultsError = if (saved.sessionMode == SessionMode.REMOTE) refresh.resultsError else null,
             deviceChecks = saved.deviceChecks,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
@@ -224,24 +229,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun submitIncident(draft: IncidentDraft, photo: Uri?, onSaved: () -> Unit) = submitWorkflow {
+        val attachment = photo?.let { readPhoto(it) }
+        repository.submitIncident(draft, attachment?.first, attachment?.second)
+        onSaved()
+        transient.update { it.copy(notice = if (uiState.value.isDemoMode) "Demo report saved on this device." else "Report sent to your coordinator.") }
+    }
+
+    fun saveResultDraft(taskId: String, description: String, photoUri: String?) = runAction {
+        repository.saveResultDraft(taskId, description, photoUri)
+    }
+
+    fun attachResultPhoto(taskId: String, description: String, uri: Uri) = runAction {
         val resolver = getApplication<Application>().contentResolver
-        val mime = photo?.let(resolver::getType)
-        val bytes = photo?.let { uri -> withContext(Dispatchers.IO) {
-            requireNotNull(resolver.openInputStream(uri)) { "This photo could not be opened. Please choose it again." }.use { input ->
+        try { resolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        catch (_: SecurityException) { error("This provider cannot keep photo access after restart. Choose a photo from Files instead.") }
+        readResultPhoto(uri)
+        repository.saveResultDraft(taskId, description, uri.toString())
+    }
+
+    fun loadResultPhoto(id: String, onLoaded: (android.graphics.Bitmap) -> Unit) = runAction {
+        val owner = repository.local.value.let { it.sessionMode to it.activeUserId }
+        val bytes = repository.loadResultPhoto(id)
+        val bitmap = withContext(Dispatchers.IO) {
+            val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            options.inJustDecodeBounds = false
+            options.inSampleSize = 1
+            while (options.outWidth / options.inSampleSize > 1600 || options.outHeight / options.inSampleSize > 1600) options.inSampleSize *= 2
+            requireNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)) { "This photo could not be displayed." }
+        }
+        if (repository.local.value.let { it.sessionMode to it.activeUserId } == owner) onLoaded(bitmap)
+    }
+
+    private suspend fun readResultPhoto(uri: Uri): Pair<ByteArray, String> = readPhoto(uri)
+
+    private suspend fun readPhoto(uri: Uri): Pair<ByteArray, String> = withContext(Dispatchers.IO) {
+        val resolver = getApplication<Application>().contentResolver
+        val mime = resolver.getType(uri)
+        require(mime in listOf("image/jpeg", "image/png", "image/webp")) { "Choose a JPEG, PNG or WebP photo." }
+        val bytes = try {
+            requireNotNull(resolver.openInputStream(uri)).use { input ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 var count = input.read(buffer)
                 while (count != -1) {
-                    require(output.size() + count <= 5_242_880) { "Choose a photo smaller than 5 MB." }
+                    require(output.size() + count <= 5_242_880) { "Choose a photo up to 5 MB." }
                     output.write(buffer, 0, count)
                     count = input.read(buffer)
                 }
                 output.toByteArray()
             }
-        } }
-        repository.submitIncident(draft, bytes, mime)
-        onSaved()
-        transient.update { it.copy(notice = if (uiState.value.isDemoMode) "Demo report saved on this device." else "Report sent to your coordinator.") }
+        } catch (_: SecurityException) { error("Photo access expired. Choose it again or remove the attachment. Your description is saved.") }
+        require(bytes.isNotEmpty()) { "This photo is empty. Choose it again." }
+        bytes to requireNotNull(mime)
+    }
+
+    fun submitTaskResult(taskId: String) = submitWorkflow {
+        val draft = requireNotNull(repository.local.value.resultDrafts[taskId]) { "Save a result description first." }
+        val photo = draft.photoUri?.let { readResultPhoto(Uri.parse(it)) }
+        repository.submitTaskResult(taskId, photo?.first, photo?.second)
+        transient.update { it.copy(notice = if (uiState.value.isDemoMode) "Demo task result saved locally. No real review takes place." else "Task result submitted. Review status is read-only.") }
     }
 
     private fun submitWorkflow(action: suspend () -> Unit) {
