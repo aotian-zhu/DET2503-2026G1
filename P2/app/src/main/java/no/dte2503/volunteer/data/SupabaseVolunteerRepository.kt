@@ -105,22 +105,49 @@ class SupabaseVolunteerRepository(private val client: SupabaseClient) : Voluntee
     }
 
     override suspend fun submitIncident(draft: IncidentDraft, photoBytes: ByteArray?, photoMimeType: String?): IncidentReceipt {
-        val userId = requireNotNull(client.auth.currentUserOrNull()).id
-        val photoPath = photoBytes?.let {
-            val extension = when (photoMimeType) { "image/png" -> "png"; "image/webp" -> "webp"; else -> "jpg" }
-            "$userId/${UUID.randomUUID()}.$extension".also { path -> client.storage.from("incident-photos").upload(path, it) { upsert = false } }
+        val id = requireNotNull(draft.id) { "Save the report ID before submitting." }
+        val userId = requireNotNull(signedInUserId)
+        suspend fun lookup(): IncidentReceipt? = client.from("incidents").select {
+            filter { eq("id", id); eq("volunteer_id", userId) }
+        }.decodeList<IncidentDto>().singleOrNull()?.toModel()
+        lookup()?.let { return it }
+        val photoPath = photoBytes?.let { bytes ->
+            val extension = when (photoMimeType) { "image/png" -> "png"; "image/webp" -> "webp"; "image/jpeg" -> "jpg"; else -> error("Choose a JPEG, PNG or WebP photo.") }
+            "$userId/$id/${UUID.randomUUID()}.$extension".also { path ->
+                client.storage.from("incident-photos").upload(path, bytes) {
+                    upsert = false
+                    contentType = io.ktor.http.ContentType.parse(requireNotNull(photoMimeType))
+                }
+            }
         }
-        return runCatching {
-            client.postgrest.rpc("submit_incident", buildJsonObject {
+        suspend fun deleteUnusedPhoto(receipt: IncidentReceipt) {
+            if (photoPath != null && receipt.photoPath != photoPath) {
+                try { client.storage.from("incident-photos").delete(photoPath) }
+                catch (error: Exception) { if (error is kotlinx.coroutines.CancellationException) throw error }
+            }
+        }
+        try {
+            val receipt = client.postgrest.rpc("submit_incident_idempotent", buildJsonObject {
+                put("incident_id", id)
                 put("incident_category", draft.category.name)
-                put("incident_description", draft.description)
+                put("incident_description", draft.description.trim())
                 draft.locationId?.let { put("incident_location_id", it) }
                 draft.taskId?.let { put("incident_task_id", it) }
                 photoPath?.let { put("incident_photo_path", it) }
             }).decodeSingle<IncidentDto>().toModel()
-        }.getOrElse { error ->
-            // Remove orphaned uploads when the incident RPC fails.
-            photoPath?.let { runCatching { client.storage.from("incident-photos").delete(it) } }
+            deleteUnusedPhoto(receipt)
+            return receipt
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            val recovered = try { lookup() } catch (lookupError: Exception) {
+                if (lookupError is kotlinx.coroutines.CancellationException) throw lookupError
+                null
+            }
+            if (recovered != null) {
+                deleteUnusedPhoto(recovered)
+                return recovered
+            }
+            // A failed lookup cannot prove rollback. Keep the upload for uncertain retries.
             throw error
         }
     }

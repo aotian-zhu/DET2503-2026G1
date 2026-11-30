@@ -1,6 +1,22 @@
 package no.dte2503.volunteer.data
 
+import io.github.jan.supabase.postgrest.exception.PostgrestRestException
+import io.ktor.client.HttpClient
+import io.ktor.client.call.HttpClientCall
+import io.ktor.client.engine.HttpClientEngineBase
+import io.ktor.client.engine.HttpClientEngineConfig
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
+import io.ktor.http.Headers
+import io.ktor.http.HttpProtocolVersion
+import io.ktor.http.HttpStatusCode
+import io.ktor.utils.io.InternalAPI
+import io.ktor.util.date.GMTDate
+import io.ktor.utils.io.ByteReadChannel
 import java.io.IOException
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
@@ -139,6 +155,159 @@ class ArenaRepositoryTest {
         assertNull(repo.refreshStatus.value.syncError)
     }
 
+    @Test fun permanentlyRejectedFirstTaskDoesNotBlockRemainingWritesOrSnapshot() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val repo = repository(store, MutableStateFlow(true), backend)
+        repo.signIn("volunteer@example.org", "password")
+        repo.reopenTask("task_01")
+        repo.advanceTask("task_03")
+        repo.markAnnouncementRead("announcement_01")
+        backend.taskFailures = mapOf("task_01" to rpcFailure("Submitted or approved result prevents reopening"))
+        backend.data = backend.data.copy(profile = backend.data.profile.copy(displayName = "Updated volunteer"))
+        repo.refresh()
+        assertEquals(listOf("task_01", "task_03"), backend.updatedTaskIds)
+        assertEquals(1, backend.readCalls)
+        assertEquals(2, backend.loadCalls)
+        assertEquals(2, backend.resultCalls)
+        assertEquals(0, store.state.value.pendingCount)
+        assertEquals(TaskStatus.DONE, store.state.value.activeData!!.tasks.first { it.id == "task_01" }.status)
+        assertEquals(TaskStatus.IN_PROGRESS, store.state.value.activeData!!.tasks.first { it.id == "task_03" }.status)
+        assertTrue(store.state.value.activeData!!.announcements.first { it.id == "announcement_01" }.isRead)
+        assertEquals("Updated volunteer", store.state.value.activeData!!.profile.displayName)
+        assertTrue(repo.refreshStatus.value.syncError!!.contains("task_01 (IN_PROGRESS) was rejected"))
+        assertTrue(repo.refreshStatus.value.syncError!!.contains("Submitted or approved result prevents reopening"))
+        assertTrue(store.state.value.taskUpdates.any { it.taskId == "task_01" && it.status == TaskStatus.IN_PROGRESS })
+        repo.refresh()
+        assertEquals(listOf("task_01", "task_03"), backend.updatedTaskIds)
+        assertEquals(TaskStatus.DONE, store.state.value.activeData!!.tasks.first { it.id == "task_01" }.status)
+    }
+
+    @Test fun transientFirstTaskFailureKeepsPendingAndStillRefreshesOtherItems() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val repo = repository(store, MutableStateFlow(true), backend)
+        repo.signIn("volunteer@example.org", "password")
+        repo.reopenTask("task_01")
+        repo.advanceTask("task_03")
+        repo.markAnnouncementRead("announcement_01")
+        backend.taskFailures = mapOf("task_01" to IOException("Temporarily unavailable"))
+        backend.data = backend.data.copy(profile = backend.data.profile.copy(displayName = "Fresh snapshot"))
+        repo.refresh()
+        assertEquals(mapOf("task_01" to TaskStatus.IN_PROGRESS), store.state.value.activeAccount!!.pendingTaskStatuses)
+        assertTrue(store.state.value.activeAccount!!.pendingReadIds.isEmpty())
+        assertEquals(listOf("task_01", "task_03"), backend.updatedTaskIds)
+        assertEquals(TaskStatus.IN_PROGRESS, store.state.value.activeData!!.tasks.first { it.id == "task_01" }.status)
+        assertEquals(TaskStatus.IN_PROGRESS, backend.data.tasks.first { it.id == "task_03" }.status)
+        assertEquals("Fresh snapshot", store.state.value.activeData!!.profile.displayName)
+        assertNotNull(repo.refreshStatus.value.syncError)
+        backend.taskFailures = emptyMap()
+        repo.refresh()
+        assertEquals(listOf("task_01", "task_03", "task_01"), backend.updatedTaskIds)
+        assertEquals(0, store.state.value.pendingCount)
+        assertEquals(TaskStatus.IN_PROGRESS, backend.data.tasks.first { it.id == "task_01" }.status)
+        assertNull(repo.refreshStatus.value.syncError)
+    }
+
+    @Test fun unknownAndAuthenticationRpcFailuresRemainPending() = runTest {
+        val failures = listOf(
+            rpcFailure("Authentication required"),
+            rpcFailure("Unexpected database failure"),
+            rpcFailure("Submitted or approved result prevents reopening", "40001"),
+            IllegalStateException("Submitted or approved result prevents reopening"),
+        )
+        failures.forEach { failure ->
+            val store = MemoryStore()
+            val backend = FakeBackend()
+            val repo = repository(store, MutableStateFlow(true), backend)
+            repo.signIn("volunteer@example.org", "password")
+            repo.reopenTask("task_01")
+            backend.taskFailures = mapOf("task_01" to failure)
+            repo.refresh()
+            assertEquals(mapOf("task_01" to TaskStatus.IN_PROGRESS), store.state.value.activeAccount!!.pendingTaskStatuses)
+            assertEquals(2, backend.loadCalls)
+            assertTrue(repo.refreshStatus.value.syncError!!.contains("still pending"))
+        }
+    }
+
+    @Test fun rejectedAnnouncementDoesNotBlockLaterReadsOrSnapshot() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val repo = repository(store, MutableStateFlow(true), backend)
+        repo.signIn("volunteer@example.org", "password")
+        repo.markAnnouncementRead("removed-announcement")
+        repo.markAnnouncementRead("announcement_01")
+        backend.readFailures = mapOf("removed-announcement" to rpcFailure("Announcement not found"))
+        repo.refresh()
+        assertEquals(2, backend.readCalls)
+        assertEquals(2, backend.loadCalls)
+        assertEquals(0, store.state.value.pendingCount)
+        assertTrue(store.state.value.activeData!!.announcements.first { it.id == "announcement_01" }.isRead)
+        assertTrue(repo.refreshStatus.value.syncError!!.contains("removed-announcement"))
+    }
+
+    @Test fun cancelledReplayPropagatesAndReleasesRefreshLock() = runTest {
+        listOf(false, true).forEach { cancelRead ->
+            val store = MemoryStore()
+            val backend = FakeBackend()
+            val repo = repository(store, MutableStateFlow(true), backend)
+            repo.signIn("volunteer@example.org", "password")
+            repo.advanceTask("task_03")
+            repo.markAnnouncementRead("announcement_01")
+            val cancelled = CancellationException("Refresh cancelled")
+            if (cancelRead) backend.readFailures = mapOf("announcement_01" to cancelled)
+            else backend.taskFailures = mapOf("task_03" to cancelled)
+            assertSame(cancelled, runCatching { repo.refresh() }.exceptionOrNull())
+            assertEquals(1, backend.loadCalls)
+            assertEquals(if (cancelRead) 1 else 2, store.state.value.pendingCount)
+            assertEquals(if (cancelRead) 1 else 0, backend.readCalls)
+            assertFalse(repo.refreshStatus.value.refreshing)
+            backend.taskFailures = emptyMap()
+            backend.readFailures = emptyMap()
+            repo.refresh()
+            assertEquals(0, store.state.value.pendingCount)
+            assertEquals(2, backend.loadCalls)
+        }
+    }
+
+    @Test fun rejectedTaskStaysPendingUntilSnapshotIsSaved() = runTest {
+        listOf(false, true).forEach { failDisk ->
+            val store = MemoryStore()
+            val backend = FakeBackend()
+            val repo = repository(store, MutableStateFlow(true), backend)
+            repo.signIn("volunteer@example.org", "password")
+            repo.reopenTask("task_01")
+            backend.taskFailures = mapOf("task_01" to rpcFailure("Submitted or approved result prevents reopening"))
+            if (failDisk) store.failWrites = true else backend.failLoads = true
+            repo.refresh()
+            assertEquals(mapOf("task_01" to TaskStatus.IN_PROGRESS), store.state.value.activeAccount!!.pendingTaskStatuses)
+            assertEquals(TaskStatus.IN_PROGRESS, store.state.value.activeData!!.tasks.first { it.id == "task_01" }.status)
+            assertNotNull(repo.refreshStatus.value.syncError)
+            store.failWrites = false
+            backend.failLoads = false
+            repo.refresh()
+            assertEquals(0, store.state.value.pendingCount)
+            assertEquals(TaskStatus.DONE, store.state.value.activeData!!.tasks.first { it.id == "task_01" }.status)
+        }
+    }
+
+    @Test fun failedReplayDiskCommitDoesNotContinueAsARemoteFailure() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val repo = repository(store, MutableStateFlow(true), backend)
+        repo.signIn("volunteer@example.org", "password")
+        repo.reopenTask("task_01")
+        repo.advanceTask("task_03")
+        repo.markAnnouncementRead("announcement_01")
+        store.failWrites = true
+        repo.refresh()
+        assertEquals(listOf("task_01"), backend.updatedTaskIds)
+        assertEquals(0, backend.readCalls)
+        assertEquals(1, backend.loadCalls)
+        assertEquals(3, store.state.value.pendingCount)
+        assertNotNull(repo.refreshStatus.value.syncError)
+    }
+
     @Test fun accountSwitchKeepsOutboxesSeparate() = runTest {
         val store = MemoryStore()
         val online = MutableStateFlow(true)
@@ -241,13 +410,93 @@ class ArenaRepositoryTest {
         repo.saveDraft(draft)
         backend.failWrites = true
         assertTrue(runCatching { repo.submitIncident(draft, null, null) }.exceptionOrNull() is IOException)
-        assertEquals(draft, store.state.value.incidentDraft)
+        assertEquals(draft, store.state.value.incidentDraft.copy(id = null))
+        val savedId = requireNotNull(store.state.value.incidentDraft.id)
         backend.failWrites = false
         val receipt = repo.submitIncident(draft, null, null)
         assertEquals("incident-test", receipt.id)
         assertEquals("Missing accessible route sign", backend.lastIncident!!.description)
+        assertEquals(savedId, backend.lastIncident!!.id)
         assertEquals(IncidentDraft(), store.state.value.incidentDraft)
         assertTrue(store.state.value.demoIncidents.isEmpty())
+    }
+
+    @Test fun incidentRetryIdSurvivesRestartAndCancellation() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val repo = repository(store, MutableStateFlow(true), backend)
+        repo.signIn("volunteer@example.org", "password")
+        repo.saveDraft(IncidentDraft(description = "Missing route sign"))
+        backend.incidentFailure = CancellationException("Cancelled after send")
+        assertTrue(runCatching { repo.submitIncident(store.state.value.incidentDraft, null, null) }.exceptionOrNull() is CancellationException)
+        val persisted = Json.decodeFromString<LocalState>(Json.encodeToString(store.state.value))
+        val id = requireNotNull(persisted.incidentDraft.id)
+        val reopened = MemoryStore(persisted)
+        backend.incidentFailure = null
+        repository(reopened, MutableStateFlow(true), backend).submitIncident(persisted.incidentDraft, null, null)
+        assertEquals(listOf(id, id), backend.incidentIds)
+        assertEquals(IncidentDraft(), reopened.state.value.incidentDraft)
+    }
+
+    @Test fun delayedIncidentSuccessPreservesNewContentAndNewRetryIdentity() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val repo = repository(store, MutableStateFlow(true), backend)
+        repo.signIn("volunteer@example.org", "password")
+        val original = IncidentDraft(description = "First report")
+        repo.saveDraft(original)
+        backend.beforeIncidentResult = { repo.saveDraft(IncidentDraft(description = "Another report")) }
+        repo.submitIncident(original, null, null)
+        assertEquals("Another report", store.state.value.incidentDraft.description)
+        assertNull(store.state.value.incidentDraft.id)
+        val firstId = backend.incidentIds.single()
+        backend.beforeIncidentResult = null
+        repo.submitIncident(store.state.value.incidentDraft, null, null)
+        assertNotEquals(firstId, backend.incidentIds.last())
+    }
+
+    @Test fun incidentDiskFailureAndWrongAccountNeverSend() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val repo = repository(store, MutableStateFlow(true), backend)
+        repo.signIn("volunteer@example.org", "password")
+        val draft = IncidentDraft(description = "Missing route sign")
+        repo.saveDraft(draft)
+        store.failWrites = true
+        assertTrue(runCatching { repo.submitIncident(draft, null, null) }.exceptionOrNull() is IOException)
+        assertTrue(backend.incidentIds.isEmpty())
+        store.failWrites = false
+        backend.userOverride = "another-account"
+        assertTrue(runCatching { repo.submitIncident(draft, null, null) }.isFailure)
+        assertTrue(backend.incidentIds.isEmpty())
+        assertEquals(draft, store.state.value.incidentDraft.copy(id = null))
+    }
+
+    @Test fun permanentConflictsSurviveRestartAndStayWithTheirAccount() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val repo = repository(store, MutableStateFlow(true), backend)
+        repo.signIn("first@example.org", "password")
+        repo.reopenTask("task_01")
+        backend.taskFailures = mapOf("task_01" to rpcFailure("Submitted or approved result prevents reopening"))
+        repo.refresh()
+        repo.refresh()
+        val persisted = Json.decodeFromString<LocalState>(Json.encodeToString(store.state.value))
+        assertEquals(TaskStatus.IN_PROGRESS, persisted.activeAccount!!.taskSyncConflicts["task_01"]!!.status)
+        assertEquals(TaskStatus.DONE, persisted.activeData!!.tasks.first { it.id == "task_01" }.status)
+        assertEquals(listOf("task_01"), backend.updatedTaskIds)
+        repo.signOut()
+        backend.data = backend.data.copy(profile = backend.data.profile.copy(id = "second-user"))
+        repo.signIn("second@example.org", "password")
+        assertTrue(store.state.value.activeAccount!!.taskSyncConflicts.isEmpty())
+        assertTrue(store.state.value.accounts[MockRepository.profile.id]!!.taskSyncConflicts.isNotEmpty())
+    }
+
+    @Test fun p1IncidentDraftLoadsWithoutRetryId() {
+        val restored = Json.decodeFromString<LocalState>("""{"schemaVersion":1,"sessionMode":"DEMO","demoIncidentDraft":{"description":"Keep the P1 draft","photoUri":"content://saved/photo"}}""")
+        assertEquals("Keep the P1 draft", restored.incidentDraft.description)
+        assertEquals("content://saved/photo", restored.incidentDraft.photoUri)
+        assertNull(restored.incidentDraft.id)
     }
 
     @Test fun failedDiskCommitDoesNotPublishTaskProgress() = runTest {
@@ -340,6 +589,23 @@ class ArenaRepositoryTest {
     }
 }
 
+@OptIn(InternalAPI::class)
+private fun rpcFailure(message: String, code: String = "P0001"): PostgrestRestException {
+    val engine = object : HttpClientEngineBase("rpc-failure-test") {
+        override val config = HttpClientEngineConfig()
+        override suspend fun execute(data: HttpRequestData): HttpResponseData = error("No network requests expected")
+    }
+    try {
+        return HttpClient(engine).use { client ->
+            val response = HttpClientCall(
+                client, HttpRequestBuilder().build(),
+                HttpResponseData(HttpStatusCode.BadRequest, GMTDate(), Headers.Empty, HttpProtocolVersion.HTTP_1_1, ByteReadChannel.Empty, EmptyCoroutineContext),
+            ).response
+            PostgrestRestException(message, null, null, code, response)
+        }
+    } finally { engine.close() }
+}
+
 private class MemoryStore(initial: LocalState = LocalState()) : LocalStore {
     override val state = MutableStateFlow(initial)
     var failWrites = false
@@ -354,15 +620,37 @@ private class FakeBackend : VolunteerRepository {
     var updateCalls = 0
     var readCalls = 0
     var sendCalls = 0
+    var loadCalls = 0
+    var resultCalls = 0
+    var failLoads = false
+    val updatedTaskIds = mutableListOf<String>()
+    var taskFailures: Map<String, Exception> = emptyMap()
+    var readFailures: Map<String, Exception> = emptyMap()
     var beforeMessageResult: (suspend () -> Unit)? = null
     var userOverride: String? = null
     override val signedInUserId get() = userOverride ?: data.profile.id
     override suspend fun restoreSession() = true
     override suspend fun signIn(email: String, password: String) = Unit
     override suspend fun signOut() = Unit
-    override suspend fun loadVolunteerData() = data
-    override suspend fun updateTaskStatus(taskId: String, status: TaskStatus) { updateCalls++; if (failWrites) throw IOException("Offline"); data = data.copy(tasks = data.tasks.map { if (it.id == taskId) it.copy(status = status) else it }) }
-    override suspend fun markAnnouncementRead(announcementId: String) { readCalls++; data = data.copy(announcements = data.announcements.map { if (it.id == announcementId) it.copy(isRead = true) else it }) }
+    override suspend fun loadVolunteerData(): VolunteerData {
+        loadCalls++
+        if (failLoads) throw IOException("Snapshot unavailable")
+        return data
+    }
+    override suspend fun loadTaskSubmissions(): List<TaskSubmission> { resultCalls++; return emptyList() }
+    override suspend fun updateTaskStatus(taskId: String, status: TaskStatus) {
+        updateCalls++
+        updatedTaskIds += taskId
+        taskFailures[taskId]?.let { throw it }
+        if (failWrites) throw IOException("Offline")
+        data = data.copy(tasks = data.tasks.map { if (it.id == taskId) it.copy(status = status) else it })
+    }
+    override suspend fun markAnnouncementRead(announcementId: String) {
+        readCalls++
+        readFailures[announcementId]?.let { throw it }
+        if (failWrites) throw IOException("Offline")
+        data = data.copy(announcements = data.announcements.map { if (it.id == announcementId) it.copy(isRead = true) else it })
+    }
     override suspend fun sendMessage(taskId: String, body: String): TaskConversation {
         sendCalls++
         if (failWrites) throw IOException("Service unavailable")
@@ -379,9 +667,15 @@ private class FakeBackend : VolunteerRepository {
         lastQr = payload
         return CheckInResult("checkin-test", "2026-11-05T10:00:00Z", false)
     }
+    val incidentIds = mutableListOf<String>()
+    var incidentFailure: Exception? = null
+    var beforeIncidentResult: (suspend () -> Unit)? = null
     override suspend fun submitIncident(draft: IncidentDraft, photoBytes: ByteArray?, photoMimeType: String?): IncidentReceipt {
+        incidentIds += requireNotNull(draft.id)
+        incidentFailure?.let { throw it }
         if (failWrites) throw IOException("Service unavailable")
         lastIncident = draft
+        beforeIncidentResult?.invoke()
         return IncidentReceipt("incident-test", "2026-11-05T10:00:00Z", null)
     }
 }

@@ -12,6 +12,41 @@ import no.dte2503.volunteer.data.*
 
 @RunWith(AndroidJUnit4::class)
 class StorageDeviceTest {
+    @Test fun damagedSnapshotBlocksAllWritesAndCanRetryWithoutReset() = runBlocking {
+        assertUnreadableSnapshotPreserved("{broken json")
+    }
+
+    @Test fun unsupportedSnapshotBlocksAllWritesAndCanRetryWithoutReset() = runBlocking {
+        assertUnreadableSnapshotPreserved("""{"schemaVersion":99,"demoHandoverNote":"Keep this file"}""")
+    }
+
+    private suspend fun assertUnreadableSnapshotPreserved(contents: String) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File(context.cacheDir, "invalid-snapshot-${UUID.randomUUID()}.json")
+        try {
+            file.writeText(contents)
+            val store = AtomicLocalStore(file)
+            var called = false
+            assertTrue(runCatching { store.update { called = true; it } }.isFailure)
+            assertFalse(called)
+            val repo = ArenaRepository(store, kotlinx.coroutines.flow.MutableStateFlow(true), WeatherSource { error("Controlled offline") })
+            repeat(2) {
+                assertTrue(runCatching { repo.initialize() }.isFailure)
+                assertTrue(runCatching { repo.startDemo() }.isFailure)
+                assertTrue(runCatching { repo.setTheme(ThemeMode.DARK) }.isFailure)
+                assertTrue(runCatching { store.update { called = true; it } }.isFailure)
+                assertFalse(called)
+                assertEquals(contents, file.readText())
+            }
+            // Simulate an explicit external repair, not an app reset.
+            file.writeText("""{"schemaVersion":1,"demoHandoverNote":"Recovered draft"}""")
+            repo.initialize()
+            repo.setTheme(ThemeMode.DARK)
+            assertEquals("Recovered draft", store.state.value.demoHandoverNote)
+            assertEquals(ThemeMode.DARK, store.state.value.themeMode)
+        } finally { android.util.AtomicFile(file).delete() }
+    }
+
     @Test fun realFileOutboxSurvivesOfflineRestartAndRetriesFailedSync() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = File(context.cacheDir, "sync-storage-test-${UUID.randomUUID()}.json")

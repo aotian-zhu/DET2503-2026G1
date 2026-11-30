@@ -20,7 +20,8 @@ data class TaskWithDistance(val task: VolunteerTask, val distanceMetres: Float?)
 @Serializable data class TaskConversation(val id: String, val taskId: String, val coordinatorName: String, val messages: List<ChatMessage>, val unreadCount: Int)
 @Serializable data class CheckInResult(val id: String, val checkedInAt: String, val duplicate: Boolean)
 @Serializable enum class IncidentCategory { CROWD, SAFETY, MEDICAL, SIGNAGE, ACCESSIBILITY, OTHER }
-@Serializable data class IncidentDraft(val category: IncidentCategory = IncidentCategory.OTHER, val description: String = "", val locationId: String? = null, val taskId: String? = null, val photoUri: String? = null)
+@Serializable data class IncidentDraft(val category: IncidentCategory = IncidentCategory.OTHER, val description: String = "", val locationId: String? = null, val taskId: String? = null, val photoUri: String? = null, val id: String? = null)
+@Serializable data class TaskSyncConflict(val status: TaskStatus, val reason: String)
 @Serializable data class IncidentReceipt(val id: String, val submittedAt: String, val photoPath: String?)
 @Serializable data class SavedIncident(val draft: IncidentDraft, val receipt: IncidentReceipt)
 @Serializable data class VolunteerData(val profile: VolunteerProfile, val shift: Shift, val locations: List<ServiceLocation>, val tasks: List<VolunteerTask>, val announcements: List<Announcement>, val conversations: List<TaskConversation>)
@@ -47,6 +48,8 @@ data class TaskWithDistance(val task: VolunteerTask, val distanceMetres: Float?)
     val arrivalLocationId: String? = null,
     val lastSyncedAtMillis: Long? = null,
     val handoverNote: String = "",
+    val taskSyncConflicts: Map<String, TaskSyncConflict> = emptyMap(),
+    val readSyncConflicts: Map<String, String> = emptyMap(),
 )
 
 @Serializable data class LocalState(

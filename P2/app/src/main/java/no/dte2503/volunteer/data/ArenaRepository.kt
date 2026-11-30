@@ -139,12 +139,22 @@ class ArenaRepository(
         data.copy(conversations = data.conversations.map { if (it.taskId == taskId) it.copy(unreadCount = 0) else it })
     } }
 
-    suspend fun saveDraft(draft: IncidentDraft) = store.update { saved ->
-        if (saved.sessionMode == SessionMode.REMOTE) {
-            val id = requireNotNull(saved.activeUserId)
-            val account = requireNotNull(saved.accounts[id])
-            saved.copy(accounts = saved.accounts + (id to account.copy(incidentDraft = draft)))
-        } else saved.copy(demoIncidentDraft = draft)
+    suspend fun saveDraft(draft: IncidentDraft) {
+        val owner = local.value
+        check(owner.sessionMode != SessionMode.NONE) { "Open a volunteer session first." }
+        store.update { saved ->
+            check(saved.sessionMode == owner.sessionMode && saved.activeUserId == owner.activeUserId) { "The account changed. Reopen your report." }
+            val previous = saved.incidentDraft
+            val next = draft.copy(id = previous.id.takeIf { previous.copy(id = null) == draft.copy(id = null) })
+            updateIncidentDraft(saved, next)
+        }
+    }
+
+    private fun updateIncidentDraft(saved: LocalState, draft: IncidentDraft): LocalState {
+        if (saved.sessionMode != SessionMode.REMOTE) return saved.copy(demoIncidentDraft = draft)
+        val id = requireNotNull(saved.activeUserId)
+        val account = requireNotNull(saved.accounts[id])
+        return saved.copy(accounts = saved.accounts + (id to account.copy(incidentDraft = draft)))
     }
 
     suspend fun saveMessageDraft(taskId: String, body: String) {
@@ -207,18 +217,37 @@ class ArenaRepository(
             require(bytes.size in 1..5_242_880) { "Choose a photo smaller than 5 MB." }
             require(mime in listOf("image/jpeg", "image/png", "image/webp")) { "Choose a JPEG, PNG or WebP photo." }
         }
-        val id = UUID.randomUUID().toString()
-        val receipt = if (local.value.sessionMode == SessionMode.REMOTE) {
+        val owner = local.value
+        check(owner.sessionMode != SessionMode.NONE) { "Open a volunteer session first." }
+        val stored = owner.incidentDraft
+        check(stored.copy(id = null) == draft.copy(id = null)) { "Your report changed. Review the saved draft before submitting." }
+        require((draft.photoUri == null) == (bytes == null)) { "Choose the attached photo again or remove it." }
+        val submitted = stored.copy(id = stored.id ?: UUID.randomUUID().toString())
+        store.update { saved ->
+            check(saved.sessionMode == owner.sessionMode && saved.activeUserId == owner.activeUserId && saved.incidentDraft == stored) { "Your report changed. Review the saved draft before submitting." }
+            updateIncidentDraft(saved, submitted)
+        }
+        val receipt = if (owner.sessionMode == SessionMode.REMOTE) {
             requireOnlineAction()
-            requireNotNull(remote).submitIncident(draft.copy(description = draft.description.trim()), bytes, mime)
+            val backend = requireNotNull(remote)
+            check(backend.restoreSession() && backend.signedInUserId == owner.activeUserId) { "Sign in again to submit this report." }
+            backend.submitIncident(submitted.copy(description = submitted.description.trim()), bytes, mime)
         } else {
+            val id = requireNotNull(submitted.id)
             val path = bytes?.let { requireNotNull(photos).save(id, it, requireNotNull(mime)) }
             val result = IncidentReceipt(id, Instant.now().toString(), path)
-            try { store.update { it.copy(demoIncidents = it.demoIncidents + SavedIncident(draft, result)) } }
-            catch (error: Exception) { path?.let { photos?.delete(it) }; throw error }
+            try { store.update { it.copy(demoIncidents = it.demoIncidents + SavedIncident(submitted, result)) } }
+            catch (error: Exception) {
+                if (error is CancellationException) throw error
+                path?.let { photos?.delete(it) }
+                throw error
+            }
             result
         }
-        saveDraft(IncidentDraft())
+        store.update { saved ->
+            check(saved.sessionMode == owner.sessionMode && saved.activeUserId == owner.activeUserId) { "The account changed. Reopen your report." }
+            if (saved.incidentDraft == submitted) updateIncidentDraft(saved, IncidentDraft()) else saved
+        }
         receipt
     }
 
@@ -308,6 +337,7 @@ class ArenaRepository(
         if (!online.value || !refreshMutex.tryLock()) return
         mutableRefresh.value = mutableRefresh.value.copy(refreshing = true)
         try {
+            val syncErrors = mutableListOf<String>()
             if (local.value.sessionMode == SessionMode.REMOTE) try {
                 operationMutex.withLock {
                     val backend = requireNotNull(remote) { "Configure the event account service to sync." }
@@ -315,18 +345,32 @@ class ArenaRepository(
                     val userId = requireNotNull(local.value.activeUserId)
                     check(backend.signedInUserId == userId) { "The account changed. Please sign in again." }
                     val pending = requireNotNull(local.value.accounts[userId])
+                    val rejectedTasks = mutableMapOf<String, TaskSyncConflict>()
+                    val rejectedReads = mutableMapOf<String, String>()
                     pending.pendingTaskStatuses.forEach { (id, status) ->
-                        backend.updateTaskStatus(id, status)
-                        store.update { saved ->
-                            val current = requireNotNull(saved.accounts[userId])
-                            saved.copy(accounts = saved.accounts + (userId to current.copy(pendingTaskStatuses = current.pendingTaskStatuses - id)))
+                        val failure = replayPending { backend.updateTaskStatus(id, status) }
+                        if (failure == null) {
+                            store.update { saved ->
+                                val current = requireNotNull(saved.accounts[userId])
+                                saved.copy(accounts = saved.accounts + (userId to current.copy(pendingTaskStatuses = current.pendingTaskStatuses - id)))
+                            }
+                        } else {
+                            val reason = pendingRejection(failure)
+                            if (reason != null) rejectedTasks[id] = TaskSyncConflict(status, reason)
+                            syncErrors += if (reason != null) "Task $id (${status.name}) was rejected: $reason. Review the server status before changing it again." else "Task $id is still pending. Refresh to retry."
                         }
                     }
                     pending.pendingReadIds.forEach { id ->
-                        backend.markAnnouncementRead(id)
-                        store.update { saved ->
-                            val current = requireNotNull(saved.accounts[userId])
-                            saved.copy(accounts = saved.accounts + (userId to current.copy(pendingReadIds = current.pendingReadIds - id)))
+                        val failure = replayPending { backend.markAnnouncementRead(id) }
+                        if (failure == null) {
+                            store.update { saved ->
+                                val current = requireNotNull(saved.accounts[userId])
+                                saved.copy(accounts = saved.accounts + (userId to current.copy(pendingReadIds = current.pendingReadIds - id)))
+                            }
+                        } else {
+                            val reason = pendingRejection(failure)
+                            if (reason != null) rejectedReads[id] = reason
+                            syncErrors += if (reason != null) "Announcement $id read acknowledgement was rejected: $reason." else "Announcement $id is still pending. Refresh to retry."
                         }
                     }
                     loadResultsLocked()
@@ -334,13 +378,21 @@ class ArenaRepository(
                     check(fresh.profile.id == userId) { "The account changed. Please sign in again." }
                     store.update { saved ->
                         val current = requireNotNull(saved.accounts[userId])
-                        saved.copy(accounts = saved.accounts + (userId to current.copy(data = mergePending(fresh, current), lastSyncedAtMillis = System.currentTimeMillis())))
+                        // Move rejections to durable conflicts only with the authoritative snapshot.
+                        val accepted = current.copy(
+                            pendingTaskStatuses = current.pendingTaskStatuses - rejectedTasks.keys,
+                            pendingReadIds = current.pendingReadIds - rejectedReads.keys,
+                            taskSyncConflicts = current.taskSyncConflicts + rejectedTasks,
+                            readSyncConflicts = current.readSyncConflicts + rejectedReads,
+                        )
+                        saved.copy(accounts = saved.accounts + (userId to accepted.copy(data = mergePending(fresh, accepted), lastSyncedAtMillis = System.currentTimeMillis())))
                     }
                 }
-                mutableRefresh.value = mutableRefresh.value.copy(syncError = null)
+                mutableRefresh.value = mutableRefresh.value.copy(syncError = syncErrors.takeIf { it.isNotEmpty() }?.joinToString("\n"))
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                mutableRefresh.value = mutableRefresh.value.copy(syncError = "Saved changes could not sync. Refresh to retry.")
+                syncErrors += "Saved changes or the latest snapshot could not sync. Refresh to retry."
+                mutableRefresh.value = mutableRefresh.value.copy(syncError = syncErrors.joinToString("\n"))
             }
             val weather = local.value.weather
             if (forceWeather || weather == null || System.currentTimeMillis() - weather.fetchedAtMillis > 15 * 60_000) try {
@@ -352,6 +404,25 @@ class ArenaRepository(
                 mutableRefresh.value = mutableRefresh.value.copy(weatherError = "Weather could not refresh. Your last reading is kept.")
             }
         } finally { mutableRefresh.value = mutableRefresh.value.copy(refreshing = false); refreshMutex.unlock() }
+    }
+
+    private suspend fun replayPending(write: suspend () -> Unit): Exception? = try {
+        write()
+        null
+    } catch (error: Exception) {
+        if (error is CancellationException) throw error
+        error
+    }
+
+    private fun pendingRejection(error: Exception): String? {
+        val response = error as? io.github.jan.supabase.postgrest.exception.PostgrestRestException ?: return null
+        if (response.code != "P0001") return null
+        return response.error.takeIf { it in setOf(
+            "Invalid task status",
+            "Task not found or not assigned to current user",
+            "Submitted or approved result prevents reopening",
+            "Announcement not found",
+        ) }
     }
 
     private fun requireOnlineAction() {

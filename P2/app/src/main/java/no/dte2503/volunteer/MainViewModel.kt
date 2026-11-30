@@ -98,7 +98,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isLoggedIn = saved.sessionMode != SessionMode.NONE && saved.activeData != null,
             isDemoMode = saved.sessionMode != SessionMode.REMOTE, hasBackend = repository.hasBackend,
             isOnline = online, refreshing = refresh.refreshing, pendingCount = saved.pendingCount,
-            syncError = refresh.syncError, weatherError = refresh.weatherError,
+            syncError = if (saved.sessionMode == SessionMode.REMOTE) listOfNotNull(
+                refresh.syncError,
+                saved.activeAccount?.taskSyncConflicts?.takeIf { it.isNotEmpty() }?.entries?.joinToString("\n") { (id, conflict) -> "Task $id (${conflict.status}) conflict: ${conflict.reason}. Local change retained for review." },
+                saved.activeAccount?.readSyncConflicts?.takeIf { it.isNotEmpty() }?.entries?.joinToString("\n") { (id, reason) -> "Announcement $id conflict: $reason." },
+            ).takeIf { it.isNotEmpty() }?.joinToString("\n") else null, weatherError = refresh.weatherError,
             errorMessage = temp.error, actionMessage = temp.notice, data = saved.activeData ?: MockRepository.data,
             currentPosition = demoWalkPoints.firstOrNull { it.id == temp.demoWalkPointId && saved.sessionMode == SessionMode.DEMO }?.position ?: temp.position,
             accuracyMetres = if (temp.demoWalkPointId != null && saved.sessionMode == SessionMode.DEMO) 5f else temp.accuracyMetres,
@@ -129,9 +133,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 Triple(saved.sessionMode, saved.activeUserId, saved.activeData?.locations?.firstOrNull { it.id == saved.arrivalLocationId })
             }.distinctUntilChanged().collect { updateArrival() }
         }
+        retryInitialization()
+    }
+
+    fun retryInitialization() {
+        if (transient.value.initialized || transient.value.loading) return
+        transient.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            try { repository.initialize() } catch (error: Exception) { showError(error) }
-            transient.update { it.copy(initialized = true) }
+            try {
+                repository.initialize()
+                transient.update { it.copy(initialized = true, loading = false) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                transient.update { it.copy(loading = false, error = "Saved data could not be opened (damaged file, unsupported version or storage unavailable). The original snapshot is kept; no changes are allowed. Retry after restoring access or updating the app.") }
+                return@launch
+            }
             combine(repository.online, repository.local.map { it.sessionMode }.distinctUntilChanged()) { online, mode -> online && mode != SessionMode.NONE }
                 .distinctUntilChanged().collect { ready -> if (ready) repository.refresh() }
         }
@@ -246,11 +262,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         transient.update { it.copy(notice = if (result.duplicate) "Already checked in at this checkpoint." else if (uiState.value.isDemoMode) "Demo check-in saved on this device." else "Check-in confirmed.") }
     }
 
-    fun submitIncident(draft: IncidentDraft, photo: Uri?, onSaved: () -> Unit) = submitWorkflow {
-        val attachment = photo?.let { readPhoto(it) }
-        repository.submitIncident(draft, attachment?.first, attachment?.second)
-        onSaved()
-        transient.update { it.copy(notice = if (uiState.value.isDemoMode) "Demo report saved on this device." else "Report sent to your coordinator.") }
+    fun submitIncident(draft: IncidentDraft, photo: Uri?, onSaved: () -> Unit) {
+        val owner = repository.local.value.let { it.sessionMode to it.activeUserId }
+        submitWorkflow {
+            val attachment = photo?.let { readPhoto(it) }
+            check(repository.local.value.let { it.sessionMode to it.activeUserId } == owner) { "The account changed. Reopen your report." }
+            repository.submitIncident(draft, attachment?.first, attachment?.second)
+            if (repository.local.value.let { it.sessionMode to it.activeUserId } == owner) {
+                if (repository.local.value.incidentDraft == IncidentDraft()) onSaved()
+                transient.update { it.copy(notice = if (uiState.value.isDemoMode) "Demo report saved on this device." else "Report sent to your coordinator.") }
+            }
+        }
     }
 
     fun saveResultDraft(taskId: String, description: String, photoUri: String?) = runAction {

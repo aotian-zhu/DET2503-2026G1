@@ -26,6 +26,14 @@ On Windows, from this folder:
 
 Use ./gradlew on macOS/Linux after chmod +x gradlew. Automated real-backend tests are opt-in and skipped unless explicitly enabled with a designated account. Normal local/UI tests do not write to the group's service.
 
+## Incident retry migration deployment
+
+Before distributing this updated client, the backend owner must review and apply `supabase/migrations/20261201_incident_idempotency.sql` after `20260929_volunteer_workflows.sql` in a controlled environment, then deploy it through the team's normal process. The app and build scripts never apply migrations. No online migration was executed for this fix.
+
+The migration adds `submit_incident_idempotent`, retains the P1 `submit_incident` signature, and prevents client deletion of photos referenced by incidents. Verify own-account reads, duplicate/concurrent UUID retries, task/location validation, MIME/size checks and concurrent photo deletion before rollout. Existing P1 snapshots load without the optional incident UUID; the new client persists one before sending. Old clients retain their RPC but do not gain cross-request idempotency.
+
+Uncertain incident responses keep uploaded photos until a successful lookup proves they are unused; do not bulk-delete uploads without checking incident references. Permanently rejected task/read changes remain as account-isolated visible conflicts while unrelated changes and snapshots continue syncing. Unreadable or unsupported local snapshots stay untouched behind a retry-only error screen.
+
 ## Updating an existing phone
 
 The final app is **1.0.0, version code 8**. It deliberately retains application ID **no.dte2503.volunteer.p1** and compatible local storage so it can update the P1 installation.

@@ -16,12 +16,13 @@ object RepositoryProvider {
     @Volatile internal var testStateFile: File? = null
     @Volatile internal var testWeatherSource: WeatherSource? = null
     @Volatile internal var testOnline: kotlinx.coroutines.flow.StateFlow<Boolean>? = null
+    @Volatile internal var testBackend: VolunteerRepository? = null
     fun create(context: Context): AppDependencies {
         val network = NetworkMonitor(context.applicationContext)
         val isolatedTestFile = if (BuildConfig.DEBUG) testStateFile else null
         val url = BuildConfig.SUPABASE_URL.trim()
         val key = BuildConfig.SUPABASE_ANON_KEY.trim()
-        val remote = if (isolatedTestFile != null || url.isBlank() || key.isBlank()) null else {
+        val remote = if (isolatedTestFile != null) testBackend else if (url.isBlank() || key.isBlank()) null else {
             val client = createSupabaseClient(url, key) { install(Auth); install(Postgrest); install(Storage) }
             SupabaseVolunteerRepository(client)
         }

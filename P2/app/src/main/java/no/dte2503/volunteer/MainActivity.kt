@@ -76,7 +76,15 @@ private fun VolunteerApp(model: MainViewModel, state: AppUiState) {
         onDispose { lifecycle.lifecycle.removeObserver(observer) }
     }
     if (!state.isInitialized) {
-        Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                if (state.errorMessage != null) {
+                    Text("Saved data unavailable", style = MaterialTheme.typography.titleLarge)
+                    Text(state.errorMessage, Modifier.padding(vertical = 16.dp).testTag("initialization_error"))
+                    Button(onClick = model::retryInitialization, enabled = !state.isLoading, modifier = Modifier.testTag("retry_initialization")) { Text("Retry opening saved data") }
+                } else CircularProgressIndicator()
+            }
+        }
         return
     }
     if (!state.isLoggedIn) {

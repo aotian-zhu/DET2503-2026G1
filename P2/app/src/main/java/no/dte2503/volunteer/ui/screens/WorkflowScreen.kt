@@ -46,8 +46,17 @@ fun WorkflowScreen(model: MainViewModel, initialSection: String, onBack: () -> U
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result -> result.contents?.let(model::checkIn) }
     fun launchScanner() { scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan your shift checkpoint").setBeepEnabled(false).setOrientationLocked(false)) }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> cameraDenied = !granted; if (granted) launchScanner() }
+    var pickingPhoto by rememberSaveable { mutableStateOf(false) }
+    var pickerOwner by rememberSaveable { mutableStateOf<String?>(null) }
+    val ownerKey = "${state.isDemoMode}:${state.profile.id}"
+    val currentOwner by rememberUpdatedState(ownerKey)
+    val submitting by rememberUpdatedState(state.isSubmittingWorkflow)
+    val editable = !state.isSubmittingWorkflow && !pickingPhoto
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+        val acceptsResult = pickingPhoto && pickerOwner == currentOwner && !submitting
+        pickingPhoto = false
+        pickerOwner = null
+        if (uri != null && acceptsResult) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             photoPath = uri.toString()
             saveDraft()
@@ -87,19 +96,25 @@ fun WorkflowScreen(model: MainViewModel, initialSection: String, onBack: () -> U
                 Text("Help us put it right.", style = MaterialTheme.typography.headlineMedium)
                 Text("Describe what you noticed. Your draft saves automatically while you write.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 InfoCard {
-                    ChoiceMenu("Category", IncidentCategory.valueOf(category).name.lowercase().replaceFirstChar(Char::uppercase), IncidentCategory.entries.map { it.name to it.name.lowercase().replaceFirstChar(Char::uppercase) }) { category = requireNotNull(it); saveDraft() }
-                    OutlinedTextField(description, { if (it.length <= 2000) { description = it; saveDraft() } }, label = { Text("What happened?") }, minLines = 4, supportingText = { Text("${description.length}/2000 · At least 3 characters") }, modifier = Modifier.fillMaxWidth().testTag("incident_description"))
-                    ChoiceMenu("Location", state.locations.firstOrNull { it.id == locationId }?.name ?: "Choose a location", listOf(null to "Not specified") + state.locations.map { it.id to it.name }) { locationId = it; saveDraft() }
-                    ChoiceMenu("Related task", state.tasks.firstOrNull { it.id == taskId }?.title ?: "Optional", listOf(null to "No related task") + state.tasks.map { it.id to it.title }) { taskId = it; saveDraft() }
-                    OutlinedButton(onClick = { photoPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Rounded.AddPhotoAlternate, null); Text(if (photoPath == null) " Add a photo" else " Change attached photo") }
+                    ChoiceMenu("Category", IncidentCategory.valueOf(category).name.lowercase().replaceFirstChar(Char::uppercase), IncidentCategory.entries.map { it.name to it.name.lowercase().replaceFirstChar(Char::uppercase) }, enabled = editable) { category = requireNotNull(it); saveDraft() }
+                    OutlinedTextField(description, { if (editable && it.length <= 2000) { description = it; saveDraft() } }, enabled = editable, label = { Text("What happened?") }, minLines = 4, supportingText = { Text("${description.length}/2000 · At least 3 characters") }, modifier = Modifier.fillMaxWidth().testTag("incident_description"))
+                    ChoiceMenu("Location", state.locations.firstOrNull { it.id == locationId }?.name ?: "Choose a location", listOf(null to "Not specified") + state.locations.map { it.id to it.name }, enabled = editable) { locationId = it; saveDraft() }
+                    ChoiceMenu("Related task", state.tasks.firstOrNull { it.id == taskId }?.title ?: "Optional", listOf(null to "No related task") + state.tasks.map { it.id to it.title }, enabled = editable) { taskId = it; saveDraft() }
+                    OutlinedButton(onClick = { pickingPhoto = true; pickerOwner = currentOwner; photoPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }, enabled = editable, modifier = Modifier.fillMaxWidth().testTag("incident_photo")) { Icon(Icons.Rounded.AddPhotoAlternate, null); Text(if (photoPath == null) " Add a photo" else " Change attached photo") }
                     if (photoPath != null) {
                         Text("Photo attached · Maximum 5 MB", style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { photoPath = null; saveDraft() }) { Text("Remove photo") }
+                        TextButton(onClick = { photoPath = null; saveDraft() }, enabled = editable) { Text("Remove photo") }
                     }
                     if (!state.isDemoMode && !state.isOnline) Text("Your draft is saved. Connect before sending it to your coordinator.", style = MaterialTheme.typography.bodyMedium)
                     Button(onClick = {
-                        model.submitIncident(draft(), photoPath?.let(Uri::parse)) { category = IncidentCategory.OTHER.name; description = ""; locationId = null; taskId = null; photoPath = null }
-                    }, enabled = description.trim().length >= 3 && !state.isSubmittingWorkflow && (state.isDemoMode || state.isOnline), modifier = Modifier.fillMaxWidth().testTag("submit_incident")) { Text(if (state.isSubmittingWorkflow) "Saving…" else if (state.isDemoMode) "Save demo report" else "Send report") }
+                        val submitted = draft()
+                        val submittedOwner = currentOwner
+                        model.submitIncident(submitted, photoPath?.let(Uri::parse)) {
+                            if (submittedOwner == currentOwner && draft() == submitted) {
+                                category = IncidentCategory.OTHER.name; description = ""; locationId = null; taskId = null; photoPath = null
+                            }
+                        }
+                    }, enabled = description.trim().length >= 3 && editable && (state.isDemoMode || state.isOnline), modifier = Modifier.fillMaxWidth().testTag("submit_incident")) { Text(if (state.isSubmittingWorkflow) "Saving…" else if (state.isDemoMode) "Save demo report" else "Send report") }
                     if (state.isDemoMode) Text("Practice reports stay on this device.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -108,13 +123,14 @@ fun WorkflowScreen(model: MainViewModel, initialSection: String, onBack: () -> U
 }
 
 @Composable
-private fun ChoiceMenu(label: String, value: String, choices: List<Pair<String?, String>>, onSelect: (String?) -> Unit) {
+private fun ChoiceMenu(label: String, value: String, choices: List<Pair<String?, String>>, enabled: Boolean = true, onSelect: (String?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) { if (!enabled) expanded = false }
     Column {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box {
-            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) { Text(value, Modifier.weight(1f)); Icon(Icons.Rounded.ExpandMore, null) }
-            DropdownMenu(expanded, onDismissRequest = { expanded = false }) { choices.forEach { (id, text) -> DropdownMenuItem(text = { Text(text) }, onClick = { onSelect(id); expanded = false }) } }
+            OutlinedButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(value, Modifier.weight(1f)); Icon(Icons.Rounded.ExpandMore, null) }
+            DropdownMenu(expanded && enabled, onDismissRequest = { expanded = false }) { choices.forEach { (id, text) -> DropdownMenuItem(text = { Text(text) }, enabled = enabled, onClick = { if (enabled) onSelect(id); expanded = false }) } }
         }
     }
 }

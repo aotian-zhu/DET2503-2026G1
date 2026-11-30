@@ -25,17 +25,21 @@ class AtomicLocalStore(private val file: File) : LocalStore {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val mutable = MutableStateFlow(LocalState())
     override val state = mutable.asStateFlow()
+    private var initialized = false
 
     override suspend fun initialize() = mutex.withLock {
+        initialized = false
         val loaded = withContext(Dispatchers.IO) {
             if (!file.exists() && !File(file.path + ".bak").exists()) LocalState()
             else json.decodeFromString<LocalState>(atomicFile.openRead().bufferedReader().use { it.readText() })
         }
         require(loaded.schemaVersion == 1) { "This saved data uses a newer app version." }
         mutable.value = loaded
+        initialized = true
     }
 
     override suspend fun update(change: (LocalState) -> LocalState) = mutex.withLock {
+        check(initialized) { "Saved data could not be opened. Retry initialization before making changes. The original file is kept." }
         val next = change(mutable.value)
         withContext(Dispatchers.IO) {
             file.parentFile?.mkdirs()
