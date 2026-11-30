@@ -54,3 +54,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\package.ps1 -Tea
 Upload the resulting **DTE_2503_26_G1_P2.zip** through the teacher's submission channel. It contains the source project, your new recording and README. The older P1 recording is preserved locally and is not automatically substituted.
 
 For the live presentation, distribute product demonstration, implementation choices, and challenges/lessons between team members; the teacher expects everyone's participation.
+
+Useful implementation lessons to discuss: stationary GPS fixes must still refresh location; connectivity callbacks should use their event data; and UI tests must await saving/rotation and scroll lazy lists before interacting. These were checked and corrected during the final validation.

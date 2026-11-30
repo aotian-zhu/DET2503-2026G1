@@ -62,20 +62,25 @@ Weather comes from Open-Meteo for the fixed Narvik coordinate; it has source/tim
 
 ## Testing
 
-The app/test APKs build successfully. **55 unit tests passed**; lint reported **0 errors and 39 warnings**. The suite includes inherited repository/storage/result tests plus P2 checks for contrast, filtering, P1 compatibility and handover/account isolation. Detailed evidence and runtime-test status are in the repository's docs/TEST_REPORT.md.
+The app/test APKs build successfully. **55 unit tests and all 20 local Android cases passed**; lint reported **0 errors and 39 warnings**. The Android total includes a focused rerun after correcting two test-readiness waits. The suite covers repositories, storage/results, navigation, filtering, P1 compatibility and handover/account isolation. Detailed methods and observations are in the repository's docs/TEST_REPORT.md.
 
 | Test scenario | Expected | Observed |
 | --- | --- | --- |
 | Facility symbol contrast | White symbols have at least 4.5:1 contrast on every category color | Passed for all eight categories. |
-| Search plus category filtering | Trim/case-insensitive query and category both apply | Passed, including empty/reset cases. |
+| Five destinations and task undo | Navigate between tabs, advance a task and reopen an accidental completion | Passed on Android. |
+| Search plus category filtering | Query/category both apply and results remain usable with the keyboard open | Passed in unit and Android UI checks, including empty/reset cases. |
+| Pull-to-refresh | A real gesture requests fresh data; offline refresh explains the saved-data state | Passed on Android with controlled weather/connectivity sources. |
 | P1 saved data and new facilities | Keep task progress/theme/drafts and add missing demo points once | Passed in compatibility tests and a controlled Android update from the P1 APK to the final 1.0 APK. |
-| Handover preferences and account changes | Persist notes/preferences and prevent cross-account disclosure | Passed, including an account change during a pending save. |
+| Handover preferences and account changes | Persist notes/preferences and prevent cross-account disclosure | Passed in Android recreation checks and unit tests, including an account change during a pending save. |
 | Invalid note edits | Overlong/logged-out edits preserve prior data | Passed. |
 | Offline task/read synchronization | Preserve/coalesce pending state across failure and retry | Passed with controlled services. |
 | Arrival accuracy and repeated fixes | Do not claim arrival from poor GPS or alert repeatedly | Passed. |
+| Stationary Android GPS | Keep identical fixes fresh beyond 60 seconds | Passed for over 75 seconds at approximately 5 m accuracy with injected Android GPS. |
+| Real network loss and reconnection | Show offline state immediately and recover without restarting | Passed using the emulator's actual network controls. |
+| Offline process restart | Keep a changed task, theme, draft and facilities after force-stop/relaunch | Passed: task_03 remained In progress, with the existing draft/theme and all nine facilities retained. |
 | Task-result submission | Stable drafts/IDs, review restrictions and failure recovery | Passed with controlled services. |
 
-All **20 local Android tests passed** on the GPS-corrected APK, including actual pull gestures, persistence and landscape checks. The stationary GPS regression also passed for over 75 seconds. A final connectivity-callback correction is being checked against actual airplane-mode and restart behavior. Live service checks and physical-phone results are distinct from controlled tests.
+Native Android permission denial/recovery, location-service recovery, offline GPS and light/dark map appearance were also checked. Emulator GPS injections are distinct from a physical phone's sensor readings. Live account authentication/RPC/photo upload and physical S24 Ultra results are not claimed as tested.
 
 The app's **You → Check this device** log lets the team save and export genuine physical-phone observations. It does not pre-fill successful results.
 

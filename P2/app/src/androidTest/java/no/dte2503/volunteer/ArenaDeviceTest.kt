@@ -70,6 +70,7 @@ class ArenaDeviceTest {
         ui.onNodeWithTag("map_screen").assertIsDisplayed()
         ui.onNodeWithTag("map_task_task_02").assertIsDisplayed()
         ui.onNodeWithTag("facilities_filter").performClick()
+        ui.onNodeWithTag("map_points_list").performScrollToNode(hasTestTag("facility_volunteer_hub"))
         ui.onNodeWithTag("facility_volunteer_hub").performClick()
         ui.onNodeWithTag("facility_volunteer_hub").assertIsDisplayed()
     }

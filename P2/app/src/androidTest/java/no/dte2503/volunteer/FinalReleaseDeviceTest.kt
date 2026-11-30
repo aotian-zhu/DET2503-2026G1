@@ -1,6 +1,7 @@
 package no.dte2503.volunteer
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -125,8 +126,15 @@ class FinalReleaseDeviceTest {
 
     @Test fun landscapeMapAndNavigationRemainUsable() {
         ui.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-        ui.waitUntil(15_000) { ui.onAllNodesWithTag("nav_map").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(15_000) {
+            runCatching {
+                val bounds = ui.onRoot().fetchSemanticsNode().boundsInRoot
+                ui.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && bounds.width > bounds.height
+            }.getOrDefault(false)
+        }
+        ui.waitForIdle()
         ui.onNodeWithTag("nav_map").performClick()
+        ui.waitUntil(15_000) { runCatching { ui.onNodeWithTag("map_screen").assertIsDisplayed() }.isSuccess }
         ui.onNodeWithTag("map_screen").assertIsDisplayed()
         ui.onNodeWithTag("map_search").assertIsDisplayed()
         ui.onNodeWithTag("map_zoom_in").assertIsDisplayed()
