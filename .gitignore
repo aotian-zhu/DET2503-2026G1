@@ -22,6 +22,7 @@
 # Generated runtime logs and packaged deliverables
 *.log
 /P1/deliverables/
+/P2/deliverables/
 /P1/README.zh-CN.md
 
 # Operating system files
