@@ -64,4 +64,8 @@ Earlier 29–30 November validation also checked light/dark map appearance, loca
 
 ## Final delivery status
 
-Source and the tested 1.0.2 APK are prepared. The P2 five-minute phone recording is not yet in deliverables, so the final submission ZIP is pending. README includes setup, test observations, known limitations and the packaging command. The phone guide covers the real sensor demonstration and team presentation. The older P1 source/video and the user's unrelated P1 guide edits were preserved.
+The supplied P2 recording was packaged with the tested 1.0.2 source and README as **deliverables/DTE_2503_26_G1_P2.zip** on 2 December. The video is **5 minutes 8.58 seconds**, 1080 × 2340, with an AAC stereo audio track. Its original bytes were preserved when renaming it to the required filename.
+
+The ZIP contains **74 files** and exactly three top-level items: **P2/**, **ArenaCompanion-P2-5min-demo.mp4** and **README.md**. Every entry was read and its SHA-256 compared with the original file, including the complete video. Credentials, APKs, generated output, caches and developer files were excluded. ZIP size: **407,097,071 bytes**; SHA-256: **6A3D0A6264F612D10C992CFE21FD53A8BD09430FC05EF08432A7E11FAC24929C**.
+
+Video duration/tracks and archive integrity were checked during packaging; the recording's visual/narration content was not reviewed. The live-backend verification boundaries above still apply. Deliverables remain local and ignored by Git. README includes setup, test observations and known limitations; the older P1 source/video and the user's unrelated P1 guide edits were preserved.

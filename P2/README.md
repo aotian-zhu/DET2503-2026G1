@@ -133,7 +133,7 @@ Before submission:
 3. Make a new five-minute P2 recording using the guide. Show the phone's real GPS and distinguish practice/demo actions from live operations. Check the video with sound before packaging.
 4. Run the packaging command, open the ZIP and verify the **P2/** project, **ArenaCompanion-P2-5min-demo.mp4** and **README.md**. Upload that ZIP to the teacher's submission page. All team members must also participate in the final presentation.
 
-The final P2 recording is not yet present in this working copy. The packaging script deliberately stops until it is supplied; an empty placeholder or the old P1 video is not a completed submission. Deliverables are ignored by Git to avoid committing large/generated files; share the finished video/ZIP through the team's agreed file-sharing channel as needed.
+The packaging script requires the completed P2 recording with the exact filename above and stops if it is missing or empty. Deliverables are ignored by Git to avoid committing large/generated files; share the finished video/ZIP through the team's agreed file-sharing channel as needed.
 
 ## Credits
 
