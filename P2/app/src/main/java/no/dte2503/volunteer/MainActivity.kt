@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -96,6 +97,8 @@ private fun VolunteerApp(model: MainViewModel, state: AppUiState) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "home"
+    var mapExpanded by rememberSaveable { mutableStateOf(false) }
+    val fullMap = route == "map" && mapExpanded
     val workflow = route.startsWith("actions") || route in listOf("device-checks", "settings", "about", "handover", "sync-review")
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     val snackbar = remember { SnackbarHostState() }
@@ -109,7 +112,7 @@ private fun VolunteerApp(model: MainViewModel, state: AppUiState) {
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            if (!workflow) Column {
+            if (!workflow && !fullMap) Column {
                 TopAppBar(
                     title = { Column {
                         Text("NARVIK 2029", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -148,7 +151,7 @@ private fun VolunteerApp(model: MainViewModel, state: AppUiState) {
             }
         },
         bottomBar = {
-            if (!workflow && !wide) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+            if (!workflow && !wide && !fullMap) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                 destinations.forEach { destination ->
                     NavigationBarItem(
                         modifier = Modifier.testTag("nav_${destination.route}"),
@@ -168,7 +171,7 @@ private fun VolunteerApp(model: MainViewModel, state: AppUiState) {
         },
     ) { padding ->
         Row(Modifier.padding(padding).imePadding().fillMaxSize()) {
-        if (wide && !workflow) NavigationRail(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
+        if (wide && !workflow && !fullMap) NavigationRail(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
             destinations.forEach { destination -> NavigationRailItem(
                 selected = route == destination.route,
                 onClick = { if (destination.route == "inbox") model.openConversation(null); nav.openTopLevel(destination.route) },
@@ -180,7 +183,7 @@ private fun VolunteerApp(model: MainViewModel, state: AppUiState) {
         NavHost(nav, "home", Modifier.weight(1f).fillMaxHeight()) {
             composable("home") { RefreshableScreen(model, "pull_refresh_home") { HomeScreen(model, { nav.openTopLevel("tasks") }, { nav.openTopLevel("profile") }, { taskId -> model.selectTask(taskId); nav.openTopLevel("map") }, { section -> nav.navigate("actions/" + section) }, onHandover = { nav.navigate("handover") }) } }
             composable("tasks") { RefreshableScreen(model, "pull_refresh_tasks") { TasksScreen(model, { taskId -> model.openConversation(taskId); nav.openTopLevel("inbox") }, { taskId -> model.selectTask(taskId); nav.openTopLevel("map") }) } }
-            composable("map") { MapScreen(model) }
+            composable("map") { MapScreen(model, mapExpanded) { mapExpanded = it } }
             composable("inbox") { RefreshableScreen(model, "pull_refresh_inbox") { InboxScreen(model) } }
             composable("profile") { RefreshableScreen(model, "pull_refresh_profile") { ProfileScreen(model, model::logout, onDeviceChecks = { nav.navigate("device-checks") }, onSettings = { nav.navigate("settings") }, onAbout = { nav.navigate("about") }, onHandover = { nav.navigate("handover") }, onSyncReview = { nav.navigate("sync-review") }) } }
             composable("actions/{section}") { entry -> WorkflowScreen(model, entry.arguments?.getString("section") ?: "checkin") { nav.popBackStack() } }

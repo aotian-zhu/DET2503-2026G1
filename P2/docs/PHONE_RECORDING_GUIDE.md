@@ -2,9 +2,11 @@
 
 ## Update the Galaxy S24 Ultra
 
-Connect by USB → File transfer. Copy deliverables/ArenaCompanion-v1.0.1-debug.apk to the phone's Download folder. In My Files → Downloads, tap it and choose **Update**. Keep the existing installation/data. Allow My Files to install the known project APK if requested; if Samsung explicitly blocks it with Auto Blocker, temporarily change that setting only for this installation and restore it afterward.
+Connect by USB → File transfer. Copy deliverables/ArenaCompanion-v1.0.2-debug.apk to the phone's Download folder. In My Files → Downloads, tap it and choose **Update**. Keep the existing installation/data. Allow My Files to install the known project APK if requested; if Samsung explicitly blocks it with Auto Blocker, temporarily change that setting only for this installation and restore it afterward.
 
-Open **You** and verify version **1.0.1**. Check an existing draft/task to confirm data survived. About now displays Balint, 傲天儿 and 钦澜.
+Open **You** and verify version **1.0.2**. Check an existing draft/task to confirm data survived. About now displays Balint, 傲天儿 and 钦澜.
+
+On **Map**, tap **Expand map** beside Tasks/Facilities to use almost the whole screen. Zoom/pan normally. Tap **Collapse** or use Android Back to return to search and the point list; your map position is kept.
 
 Before recording real-account reporting, have the backend owner confirm deployment of **supabase/migrations/20261201_incident_idempotency.sql** and verify an approved test account's report/photo workflow. Deployment could not be checked with the connected management account. The demo remains available; describe demo reports as local and do not claim server synchronization from them.
 
@@ -16,7 +18,7 @@ P2 requests **five minutes**. Prepare a new recording in portrait with readable 
 | --- | --- | --- |
 | 00:00–00:30 | Welcome/Today and five tabs | Arena Companion 1.0 supports Narvik volunteers from briefing to handover. Identify the volunteer-coordination domain. |
 | 00:30–01:10 | Pull Today down; Tasks → progress/reopen; result panel | Pull-to-refresh really reloads data. Tasks/drafts persist; completed tasks can be reopened until a submitted result locks review. Demo result submission is local. |
-| 01:10–02:15 | Map → Locate me; permission/accuracy; Facilities search/category; select point | This is the phone's actual GPS/accuracy. Bold category symbols and large markers remain readable outdoors and in both themes. Text/shapes accompany colors. |
+| 01:10–02:15 | Map → Expand map → Locate me; permission/accuracy; Collapse → Facilities search/category; select point | Show the larger map and the phone's actual GPS/accuracy. Bold category symbols and large markers remain readable outdoors and in both themes. Text/shapes accompany colors. |
 | 02:15–02:45 | Demo walk → Station; select hub; direction line and Watch arrival | Practice is explicitly labelled. The dashed line and walking time are straight-line aids. The accurate 150 m arrival reminder runs while the app is open. |
 | 02:45–03:35 | Disable Wi-Fi/mobile data; change task/draft; force-stop through Android Settings; reopen | Cached information and local updates survive a real offline restart. GPS can operate offline; unvisited map tiles cannot be promised. Restore internet afterward. |
 | 03:35–04:15 | Inbox/coordinator draft and You → Shift handover | Announcements, task conversations and result feedback support coordination. Handover combines remaining assignments, saved notes and pending-sync status. Preview before sharing. |

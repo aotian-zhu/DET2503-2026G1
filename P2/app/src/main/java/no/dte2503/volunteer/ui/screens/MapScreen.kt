@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -51,11 +52,12 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 
 @Composable
-fun MapScreen(model: MainViewModel) {
+fun MapScreen(model: MainViewModel, expanded: Boolean = false, onExpandedChange: (Boolean) -> Unit = {}) {
     val state by model.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    BackHandler(enabled = expanded) { onExpandedChange(false) }
     var facilities by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf<FacilityKind?>(null) }
@@ -92,25 +94,34 @@ fun MapScreen(model: MainViewModel) {
         LocationWithDistance(it, state.currentPosition?.let { position -> distanceMetres(position, it.position) })
     }.sortedBy { it.distanceMetres ?: Float.MAX_VALUE }
     val list = rememberLazyListState()
-    LaunchedEffect(state.selectedTaskId, state.selectedLocationId, facilities, query, kind, taskItems.map { it.task.id }, locationItems.map { it.location.id }) {
+    LaunchedEffect(expanded, state.selectedTaskId, state.selectedLocationId, facilities, query, kind, taskItems.map { it.task.id }, locationItems.map { it.location.id }) {
+        if (expanded) return@LaunchedEffect
         val index = if (facilities) locationItems.indexOfFirst { it.location.id == state.selectedLocationId } else taskItems.indexOfFirst { it.task.id == state.selectedTaskId }
         if (index >= 0) list.animateScrollToItem(index + 1) else list.scrollToItem(0)
     }
     val destination = state.tasks.firstOrNull { it.id == state.selectedTaskId }?.place?.position
         ?: state.locations.firstOrNull { it.id == state.selectedLocationId }?.position
     val canGuide = state.currentPosition?.let { position -> destination?.let { distanceMetres(position, it) <= 20_000f } } == true
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("map_screen")) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = if (expanded) 8.dp else 16.dp).testTag("map_screen")) {
         val wide = maxWidth >= 650.dp
-        val mapHeight = (maxHeight * .49f).coerceIn(210.dp, 410.dp)
+        val showMap = expanded || !keyboardVisible
+        val sideBySide = wide && !expanded && showMap
+        val mapWidth = if (sideBySide) (maxWidth - 20.dp) / 2 else maxWidth
+        val mapHeight = if (expanded || wide) maxHeight else (maxHeight * .55f).coerceAtMost(430.dp)
+        val pointsWidth = if (sideBySide) maxWidth - mapWidth - 20.dp else maxWidth
+        val pointsHeight = if (showMap && !sideBySide) (maxHeight - mapHeight - 8.dp).coerceAtLeast(0.dp) else maxHeight
         val mapPanel: @Composable (Modifier) -> Unit = { modifier ->
             Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = !facilities, onClick = { facilities = false; query = "" }, label = { Text("Tasks") })
                     FilterChip(selected = facilities, onClick = { facilities = true; query = "" }, label = { Text("Facilities") }, modifier = Modifier.testTag("facilities_filter"))
                     Spacer(Modifier.weight(1f))
-                    Icon(Icons.Rounded.MyLocation, "Your location", tint = Color(0xFF0055B8), modifier = Modifier.size(20.dp))
+                    FilledTonalButton(onClick = { keyboard?.hide(); onExpandedChange(!expanded) }, contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.testTag("toggle_map_size")) {
+                        Icon(if (expanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, null, Modifier.size(18.dp))
+                        Text(if (expanded) " Collapse" else " Expand map", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp))) {
+                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).testTag("map_viewport")) {
                     OsmMap(model, state, facilities, focusUserToken, locationItems.map { it.location.id }.toSet(), showDirection && canGuide, zoomRequest)
                     FilledTonalButton(onClick = {
                         model.setDemoWalk(null)
@@ -144,7 +155,8 @@ fun MapScreen(model: MainViewModel) {
                     }) { Text("Settings") }
                 } }
                 if (state.arrivalLocationId != null) Text(arrivalDescription(state), style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("arrival_status"))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (expanded && !state.isOnline) Text("Offline · Saved map points", style = MaterialTheme.typography.bodySmall)
+                if (!expanded) Row(verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(selected = showDirection, onClick = { showDirection = !showDirection }, enabled = canGuide, label = { Text("Direction line") }, modifier = Modifier.testTag("direction_line"))
                     Text(if (canGuide) "Straight line · Not a walking route" else "Select a point within 20 km of your position", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall)
                 }
@@ -210,13 +222,9 @@ fun MapScreen(model: MainViewModel) {
                 } }
             }
         }
-        if (wide) Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            if (!keyboardVisible) mapPanel(Modifier.weight(1f).fillMaxHeight())
-            pointsPanel(Modifier.weight(1f).fillMaxHeight())
-        } else Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!keyboardVisible) mapPanel(Modifier.fillMaxWidth().height(mapHeight))
-            pointsPanel(Modifier.fillMaxWidth().weight(1f))
-        }
+        // Keep the same map composition while resizing so pan/zoom and selection survive.
+        if (showMap) mapPanel(Modifier.align(Alignment.TopStart).width(mapWidth).height(mapHeight))
+        if (!expanded) pointsPanel(Modifier.align(Alignment.BottomEnd).width(pointsWidth).height(pointsHeight))
     }
 }
 

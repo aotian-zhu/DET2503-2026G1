@@ -38,17 +38,17 @@ Uncertain incident responses keep uploaded photos until a successful lookup prov
 
 ## Updating an existing phone
 
-The final patch is **1.0.1, version code 9**. It deliberately retains application ID **no.dte2503.volunteer.p1** and compatible local storage so it can update the P1 and initial P2 installations.
+The final patch is **1.0.2, version code 10**. It deliberately retains application ID **no.dte2503.volunteer.p1** and compatible local storage so it can update the P1 and initial P2 installations.
 
-Build output: app/build/outputs/apk/debug/app-debug.apk. The latest local copy is deliverables/ArenaCompanion-v1.0.1-debug.apk.
+Build output: app/build/outputs/apk/debug/app-debug.apk. The latest local copy is deliverables/ArenaCompanion-v1.0.2-debug.apk.
 
-On the Galaxy S24 Ultra, copy that APK to Downloads, open it in **My Files**, and choose **Update**. Keep the existing app installed to retain saved data. Under **You**, verify version 1.0.1. A teammate's debug certificate can differ; a signature-conflict message needs checking before uninstalling anything.
+On the Galaxy S24 Ultra, copy that APK to Downloads, open it in **My Files**, and choose **Update**. Keep the existing app installed to retain saved data. Under **You**, verify version 1.0.2. A teammate's debug certificate can differ; a signature-conflict message needs checking before uninstalling anything.
 
 ## Final product
 
 - **Today:** shift briefing, progress, weather, next/nearest assignment, meeting-point distance and a shortcut to prepare the next shift's handover.
 - **Tasks:** progress/filter assignments, reopen accidental completions, contact the coordinator, and submit result descriptions/photos with read-only review feedback.
-- **Map:** interactive OpenStreetMap and foreground GPS; solid category colors, bold white symbols, dark outlines, a white halo and a yellow selection ring. Markers use at least 48 dp and have an extra-large outdoor setting. The palette stays saturated in dark mode.
+- **Map:** interactive OpenStreetMap and foreground GPS; solid category colors, bold white symbols, dark outlines, a white halo and a yellow selection ring. Markers use at least 48 dp and have an extra-large outdoor setting. The palette stays saturated in dark mode. Tap **Expand map** for almost the whole screen; the list and app navigation hide while GPS, zoom controls and OSM credit remain visible. **Collapse** or Android Back restores the list. Resizing preserves pan/zoom and facility mode; the selected point is brought into view when the list returns.
 - **Facilities:** search and category filters for the hub, first aid, toilets, food, information, parking, transport and rest/supplies. Names/symbols accompany colors. Demo event points are explicitly fictional.
 - **Location:** accuracy, nearest-first points, straight-line distances and walking estimates, a selectable dashed direction line, and an accuracy-aware 150 m foreground arrival reminder. Foreground GPS requests fresh fixes even while stationary. Demo walk positions are clearly labelled.
 - **Refresh:** drag down at the start of Today, Tasks, Inbox or You. On Map, pull the point list; the map retains its own pan/zoom gestures. The toolbar refresh remains an accessible alternative. Offline refresh explains the saved-data state.
@@ -72,7 +72,7 @@ Weather comes from Open-Meteo for the fixed Narvik coordinate; it has source/tim
 
 ## Testing
 
-Version **1.0.1** and its Android test APK build successfully. **78 unit tests and all 25 distinct local Android cases passed**; lint reported **0 errors and 15 warnings**. The Android total combines 24 cases from the full run with the conflict-review case's focused pass after making the test await enabled buttons between refreshes. No application assertions were removed. Coverage includes repositories, incident retries/transport, startup recovery, conflict decisions, storage/results, navigation, filtering, P1 compatibility and handover/account isolation. Detailed observations are in docs/TEST_REPORT.md.
+Version **1.0.2** and its Android test APK build successfully. **78 unit tests and all 25 local Android cases passed**, with the complete Android suite passing in one run; lint reported **0 errors and 15 warnings**. Coverage includes repositories, incident retries/transport, startup recovery, conflict decisions, storage/results, navigation, filtering, P1 compatibility and handover/account isolation. Expanded-map zoom/pan, Collapse and Android Back were also checked manually. Detailed observations are in docs/TEST_REPORT.md.
 
 | Test scenario | Expected | Observed |
 | --- | --- | --- |
@@ -94,7 +94,7 @@ Version **1.0.1** and its Android test APK build successfully. **78 unit tests a
 | Permanent sync conflicts | Keep rejected intent visible without blocking other updates; allow keep-server/retry decisions | Passed in unit and Android UI tests, including recreation and reviewed-result restrictions. |
 | Damaged/future saved files | Preserve the original file, block writes and recover using a valid snapshot | Passed in Android file-store and startup-screen tests. |
 
-The final APK update from P1 to **1.0.1** was checked again on 2 December. Native Android GPS stayed fresh for **81 seconds** at approximately 5 m accuracy; permission denial/recovery, real network loss/reconnection, offline GPS and a task change surviving force-stop/relaunch were also checked again. Facility markers were visually reviewed in the final dark theme; category contrast passed the unit checks. The copied APK's SHA-256 is **7930742BE8B97620B91AE424515BB13C274AC31EB57F26C3B78B9F33B8A935A2**.
+The P1 → **1.0.2** update was checked on 2 December. Expanded-map controls, GPS/OSM credit visibility, zoom/pan preservation and restoring the list with Collapse/Back passed on Android. The earlier **1.0.1** native checks on the same date verified 81 seconds of stationary GPS, permission recovery, network recovery and an offline edit surviving a full restart; the location/storage services are unchanged in this map patch. Facility colors passed visual review and unit contrast checks. The copied 1.0.2 APK's SHA-256 is **B72D8ADC8F3D3E7E5663704DF55DC39F40B07001CE91D0D97A7B33A4AE3BCE46**.
 
 Native Android permission denial/recovery, location-service recovery, offline GPS and light/dark map appearance were also checked. Emulator GPS injections are distinct from a physical phone's sensor readings. Live account authentication/RPC/photo upload and physical S24 Ultra results are not claimed as tested.
 
@@ -129,7 +129,7 @@ This produces deliverables/DTE_2503_26_G1_P2.zip containing the Android Studio p
 Before submission:
 
 1. Have the backend owner confirm/review the incident migration above, and use the team's designated test accounts to verify sign-in, task/read synchronization, reporting/photos and retry protection. State any service limitation honestly in the demonstration and README.
-2. Update the S24 Ultra, verify **1.0.1**, and record genuine observations under **You → Check this device** for navigation, maps, GPS/permissions, saving, offline use and reconnection.
+2. Update the S24 Ultra, verify **1.0.2**, and record genuine observations under **You → Check this device** for navigation, maps, GPS/permissions, saving, offline use and reconnection.
 3. Make a new five-minute P2 recording using the guide. Show the phone's real GPS and distinguish practice/demo actions from live operations. Check the video with sound before packaging.
 4. Run the packaging command, open the ZIP and verify the **P2/** project, **ArenaCompanion-P2-5min-demo.mp4** and **README.md**. Upload that ZIP to the teacher's submission page. All team members must also participate in the final presentation.
 

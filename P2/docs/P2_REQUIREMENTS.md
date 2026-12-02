@@ -5,7 +5,7 @@ Source: the three teacher screenshots supplied on 29 November 2026. Focus domain
 | Required area | Implementation |
 | --- | --- |
 | Introduction and purpose | Welcome screen explains tasks, location and team communication; About explains the event/domain. |
-| Navigation | Five main destinations, nested actions/settings/about/handover, system Back, bottom bar on phones and rail on wide displays. |
+| Navigation | Five main destinations, nested actions/settings/about/handover, system Back, bottom bar on phones and rail on wide displays. Expand map hides the list/navigation for almost the whole screen; Collapse/Back restore the Map page without resetting its pan/zoom. |
 | Consistent colors, typography and visual style | Arctic blue Material 3 theme, light/dark modes, shared cards/buttons/type scale. |
 | Logo, branding and visual identity | Adaptive mountain launcher icon and consistent Narvik/Arena Companion branding. |
 | Meaningful icons/visual elements | Numbered/check task circles, symbol/category facility squares, location/accuracy/arrival overlays and labels. |
