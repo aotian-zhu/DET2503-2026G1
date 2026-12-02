@@ -1,51 +1,59 @@
-# P2 validation — Arena Companion 1.0.0
+# P2 validation — Arena Companion 1.0.1
 
-Validation dates: **29–30 November 2026**. Version code **8**. Android application ID **no.dte2503.volunteer.p1** is retained for updates.
+Validation date: **2 December 2026**. Version code **9**. Application ID **no.dte2503.volunteer.p1** is retained for P1/P2 updates.
 
-## Completed checks
+## Results
 
-- Final app APK and Android test APK: **build successful**.
-- Unit tests: **55 passed, 0 failures/errors** — 23 repository, 6 arrival, 6 location, 9 task-result and 11 final-release cases.
-- Local Android coverage: **all 20 cases passed** on Android 35. The final full run passed 18; the two remaining cases passed after correcting their rotation/list-readiness waits. No application assertion was removed.
-- Android lint: **0 errors, 39 warnings**, including existing dependency/API/style advice.
-- Script syntax: build, packaging and local upgrade-check helpers parsed successfully.
-- APK signing: the final version and the prior 0.5.2 APK use the same signing certificate.
-- APK compatibility: minimum API 26, target/compile API 35, ARM64/ARMv7/x86/x86_64 included.
-- Configured Supabase authentication settings endpoint: **HTTP 200**, read-only check. This does not prove volunteer sign-in or database/RPC permissions.
-- Final copied APK equals the built APK, SHA-256 **59F9DF1D334ADF97280C9F85EEB71A333428B1664AF1BD086E14C70EAABEFBDB**.
-- Packaging dry run: **69 portable archive entries**, containing only the source project, video slot and README; generated outputs/configuration excluded. The temporary fixture was removed. A real new P2 recording is still required.
-
-Environment: Windows, JDK 21.0.11, Gradle 8.11.1, AGP 8.9.1, Android SDK/Build Tools 35. Final device checks used a workspace-only Android 35 AOSP emulator; earlier permission/appearance checks also used a read-only Pixel 10 instance. Builds use one Gradle worker and a 1 GB heap. Missing checker dependencies were downloaded before the successful lint run.
+- App and Android test APKs: build successful with JDK 21.0.11, Gradle 8.11.1 and Android SDK 35.
+- Unit tests: **78 passed, 0 failures/errors** — 41 repository, 5 incident transport, 6 arrival, 6 location, 9 task-result and 11 final-release cases.
+- Local Android tests: **all 25 distinct cases passed** on the isolated AOSP Android 35 emulator. The full run passed 24; the conflict-review case passed on its focused rerun after the test awaited enabled buttons before each decision. Earlier attempts pressed controls while refresh intentionally disabled them. No product assertion was removed.
+- Android lint: **0 errors, 15 warnings** in the offline build. Warnings are retained in the generated report; a clean lint-error result does not mean there are no advisory findings.
+- APK: **21,818,204 bytes**, SHA-256 **7930742BE8B97620B91AE424515BB13C274AC31EB57F26C3B78B9F33B8A935A2**. The deliverables copy matches the build output.
+- Signing certificate SHA-256: **7b9b7f4b570975f76c209da50fe1268e989be3e59d57e903a1e39fc06d5c1fba**, matching the earlier P1/P2 APKs.
+- APK metadata: version 1.0.1/code 9, minimum API 26, target/compile API 35; ARM64, ARMv7, x86 and x86_64 libraries included.
+- Packaging preflight: **74 readable archive entries**, exactly the P2 source project, video slot and README. New tests and the incident migration are included. Credentials, APKs, caches, IDE settings and generated output are excluded. A clearly labelled fixture video existed only in a disposable copy; that fixture and ZIP were removed. No actual submission ZIP was produced.
+- Build/packaging PowerShell helpers parse successfully. Source whitespace check passed.
 
 ## Expected and observed results
 
-| Scenario | Expected | Observed | Method |
-| --- | --- | --- | --- |
-| Every facility's white symbol on its category color | Contrast at least 4.5:1; distinct textual symbols | Passed for all eight categories | FinalReleaseTest |
-| Search using mixed case/spaces and a category | Matching points only; category and text combine correctly | Passed, including empty results and resetting the filter | FinalReleaseTest |
-| Read a P1-format snapshot | Draft/theme preserved; new settings receive safe defaults | Passed | FinalReleaseTest |
-| Enrich old demo facilities | New points added once; saved task progress/draft unchanged | Passed after repeated initialization | FinalReleaseTest |
-| Save preferences and handover text | Values survive serialization/recreation | Passed in serialized local-store tests | FinalReleaseTest |
-| Switch accounts during a pending handover save | Text must not leak into another account or demo | Passed, including the simulated concurrent switch | FinalReleaseTest |
-| Reject overlong or logged-out handover edits | Keep the previous note; reject invalid writes | Passed | FinalReleaseTest |
-| Build a handover with pending changes | Show outstanding work and honest local/server status; exclude GPS coordinates | Passed | FinalReleaseTest |
-| Repeat arrival/boundary/coarse fixes | Accuracy-aware entry/exit; no repeated entry alerts | Passed | ArrivalMonitorTest |
-| Queue task/read changes and fail/retry service calls | Preserve/coalesce pending data and isolate accounts | Passed with controlled services | ArenaRepositoryTest |
-| Save/submit/retry task results | Preserve stable drafts/IDs, respect completion/review rules and handle failures | Passed with controlled services | TaskResultsTest |
-| Actual pull gestures, settings persistence and landscape navigation | UI actions work and recreate correctly | All six P2 screen cases passed on Android 35 | FinalReleaseDeviceTest |
-| P1 saved data across 1.0 APK updates | Preserve saved task/theme/draft and add demo facilities | Passed: task_02 DONE, DARK appearance and task_03 draft retained; facilities increased from 5 to 9 | Controlled Android APK updates with synthetic P1 saved data |
-| Location permission denied, then granted | Keep markers usable after denial; recover position after permission | Passed: denial guidance and Settings action shown; granting permission restored approximately 5 m accuracy | Native Android permission dialog and injected emulator GPS |
-| Stationary GPS beyond the freshness timeout | Repeated fixes at the same coordinates remain fresh for at least 75 seconds | Passed: GPS accuracy remained approximately 5 m, with no stale-location warning | Repeated identical Android GPS-provider injections; no Demo walk |
-| Location services off and on | Explain disabled services and recover after re-enabling | Passed: disabled-location guidance appeared and GPS fixes recovered | Android location-service toggle |
-| Actual network loss and reconnection | Show offline state without restarting; clear it after a validated connection returns | Passed: no active Android network produced the offline banner; network 101 restored the online UI | Wi-Fi/mobile-data/airplane-mode changes and Android connectivity inspection |
-| Offline task update and real process restart | Save the change and retain existing information after force-stop/relaunch | Passed: task_03 TODO → IN_PROGRESS survived, along with DARK theme, the existing message draft and all nine facilities | UI task action while offline, force-stop, cold relaunch and private-file inspection |
-| GPS and map points offline | Continue showing saved points and GPS without network access | Passed: approximately 5 m GPS accuracy and saved markers remained available with the offline banner | Injected Android GPS with no active network; cached map imagery |
-| Facility colors in light and dark themes | Readable symbols, borders and category distinctions in both appearances | Passed in visual review; white-symbol contrast also passed the unit checks | App screenshots and contrast calculations |
+| Scenario | Expected result | Observed result / method |
+| --- | --- | --- |
+| Five tabs, task progress and undo | Navigate normally; reopen accidental completions where review permits | Passed in ArenaDeviceTest; reviewed results remain locked. |
+| Facility search and categories | Combine query/category, handle empty results and keep the list usable with the keyboard | Passed in unit and FinalReleaseDeviceTest checks. |
+| Pull down to refresh | Gesture invokes a real refresh; offline use explains saved data | Passed using controlled weather/connectivity sources on Android. |
+| Appearance, handover and account isolation | Save preferences/notes and prevent cross-account disclosure | Passed in unit and Android recreation checks, including a concurrent account-change case. |
+| Offline task/read outbox | Coalesce local intent, survive restart and retry failures | Passed in repository tests and actual Android AtomicFile storage tests. |
+| Permanent server rejections | Preserve rejected intent without blocking unrelated writes or a fresh snapshot | Passed with controlled backend errors; conflicts persist per account. |
+| Review saved changes | Show attempted/server versions; keep server or retry; prevent reopening reviewed results | Passed in SyncReviewDeviceTest, including activity recreation and cleared conflicts. |
+| Report controls during a delayed send | Disable category, description, task, location, photo and send controls until completion | Passed in IncidentSubmissionDeviceTest with a delayed backend. |
+| Report response loss and cancellation | Reuse the saved UUID; recover committed results and preserve uncertain/referenced photos | Passed in repository and controlled HTTP transport tests. These do not prove live SQL concurrency. |
+| Demo receipt followed by draft-clear failure | Retry after restart without another report or attachment | Passed: same receipt, one saved report and one photo write. |
+| Missing incident RPC | Preserve the report identity and provide a useful coordinator-facing error | Passed in controlled transport test; no legacy submission fallback. |
+| Damaged/future local snapshot | Block writes without resetting data; retry after valid data is restored | Passed in StorageDeviceTest and StartupRecoveryDeviceTest on Android. |
+| P1 APK to 1.0.1 update | Preserve prior progress/theme/draft and add missing facilities | Passed on Android: task_02 DONE, DARK appearance and task_03 draft retained; facilities increased from 5 to 9. |
+| Android location permission denied/re-enabled | Keep map points usable after denial and recover GPS after permission | Passed using the actual Android permission dialog, then native permission restoration: guidance/Settings action shown, approximately 5 m GPS recovered. |
+| Stationary GPS freshness | Identical fresh fixes remain usable beyond the 60-second timeout | Passed for **81 seconds** at approximately 5 m accuracy using Android GPS-provider injections; Demo walk was off. |
+| Actual network loss and reconnection | Show offline state without restarting and clear it after validated connectivity returns | Passed: native Android default network became none; network 104 and the online UI returned after restoring connectivity. |
+| Offline task edit and force-stop/relaunch | Keep the committed change and existing saved information | Passed: task_03 TODO → IN_PROGRESS, DARK theme, prior draft and all nine facilities survived. |
+| GPS and map points offline | Retain points/distances without promising unvisited map tiles | Passed with approximately 5 m GPS and offline map guidance while Android had no default network. |
+| Strong facility markers | Distinct saturated categories, white symbols and visible outlines | Passed visual review of the final dark-theme screen; all eight category colors passed the 4.5:1 white-symbol contrast test. Physical sunlight readability still needs the phone check. |
 
-## Runtime verification
+## Review of the teammate update
 
-Runtime checks exposed and resolved keyboard-obscured map results, clipped navigation on short landscape displays, and stationary fixes being filtered out before the freshness timeout. GPS now requests updates without requiring movement.
+Integrated commit **b796221** from 1 December using a fast-forward update. Reviewed its incident UUID persistence, response-loss recovery, photo ownership/cleanup, account guards, pending-write rejection handling, startup retry, local-store initialization guard, tests and SQL contract.
 
-The real-radio check also exposed an outdated connectivity snapshot during callbacks. The monitor now uses supplied capabilities and immediately marks the last default network lost, following the [Android callback guidance](https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback). Loss, reconnection, offline GPS and offline process restart were then verified on Android.
+The follow-up fixes retained conflicts that previously had no resolution action, cleared superseded/acknowledged conflicts, bounded the connection banner, serialized read changes against replay and reused a previously saved demo receipt after a final storage-write failure. It also provides a clear unavailable-service error, updates the About credits to the supplied display names and advances the patch version.
 
-The UI harness now waits for message saving, completed rotation and lazy-list visibility instead of assuming immediate completion. RealBackendDeviceTest and TaskResultsDeviceTest remain opt-in and are not counted as live-service passes. Physical S24 Ultra testing and real account authentication/RPC/photo behavior were not performed here. No live database, accounts or assignments were changed. P1 source and recordings were preserved.
+## Backend and physical-device boundaries
+
+The configured Supabase authentication settings endpoint returned **HTTP 200** on 2 December. The connected management account lacks permission for the team's project, so the incident migration, live account authentication, RPC permissions, storage policies and real synchronization **could not be verified**. No live schema, accounts, assignments or reports were changed.
+
+The supplied incident migration was reviewed for authenticated ownership, per-ID locking, validation, restricted execution, P1 RPC compatibility and protection of referenced photos. It still needs the backend owner's controlled deployment/verification, including concurrent same-ID submissions and concurrent photo deletion. Do not interpret mock HTTP success as database validation.
+
+RealBackendDeviceTest and TaskResultsDeviceTest are opt-in live-service tests and were excluded. The S24 Ultra was not connected, so physical GPS, camera/photo selection, installation and outdoor readability must be checked by the team. Emulator GPS injections exercise Android's location provider; they are separate from Demo walk and from physical sensor evidence.
+
+Earlier 29–30 November validation also checked light/dark map appearance, location-service off/on recovery, short landscape navigation, keyboard-visible results and P1 migration. The current Android suite rechecks navigation, layout, filtering and persistence; the current native checks above identify what was repeated on 1.0.1.
+
+## Final delivery status
+
+Source and the tested 1.0.1 APK are prepared. The P2 five-minute phone recording is not yet in deliverables, so the final submission ZIP is pending. README includes setup, test observations, known limitations and the packaging command. The phone guide covers the real sensor demonstration and team presentation. The older P1 source/video and the user's unrelated P1 guide edits were preserved.

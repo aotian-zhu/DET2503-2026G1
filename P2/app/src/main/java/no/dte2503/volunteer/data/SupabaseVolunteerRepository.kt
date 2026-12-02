@@ -107,9 +107,14 @@ class SupabaseVolunteerRepository(private val client: SupabaseClient) : Voluntee
     override suspend fun submitIncident(draft: IncidentDraft, photoBytes: ByteArray?, photoMimeType: String?): IncidentReceipt {
         val id = requireNotNull(draft.id) { "Save the report ID before submitting." }
         val userId = requireNotNull(signedInUserId)
-        suspend fun lookup(): IncidentReceipt? = client.from("incidents").select {
-            filter { eq("id", id); eq("volunteer_id", userId) }
-        }.decodeList<IncidentDto>().singleOrNull()?.toModel()
+        suspend fun lookup(): IncidentReceipt? = try {
+            client.from("incidents").select {
+                filter { eq("id", id); eq("volunteer_id", userId) }
+            }.decodeList<IncidentDto>().singleOrNull()?.toModel()
+        } catch (error: io.github.jan.supabase.postgrest.exception.PostgrestRestException) {
+            if (error.code in listOf("42P01", "PGRST205")) throw IncidentsNotDeployedException()
+            throw error
+        }
         lookup()?.let { return it }
         val photoPath = photoBytes?.let { bytes ->
             val extension = when (photoMimeType) { "image/png" -> "png"; "image/webp" -> "webp"; "image/jpeg" -> "jpg"; else -> error("Choose a JPEG, PNG or WebP photo.") }
@@ -148,6 +153,7 @@ class SupabaseVolunteerRepository(private val client: SupabaseClient) : Voluntee
                 return recovered
             }
             // A failed lookup cannot prove rollback. Keep the upload for uncertain retries.
+            if ((error as? io.github.jan.supabase.postgrest.exception.PostgrestRestException)?.code == "PGRST202") throw IncidentsNotDeployedException()
             throw error
         }
     }

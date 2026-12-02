@@ -38,6 +38,44 @@ private fun DetailScreen(title: String, tag: String, onBack: () -> Unit, content
 }
 
 @Composable
+fun SyncReviewScreen(model: MainViewModel, onBack: () -> Unit) {
+    val state by model.uiState.collectAsStateWithLifecycle()
+    DetailScreen("Review saved changes", "sync_review_screen", onBack) { padding ->
+        LazyColumn(Modifier.padding(padding).fillMaxSize().testTag("sync_review_list"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            item {
+                Text("The event service rejected these updates. The latest server version is shown in your shift; your attempted changes are kept below until you decide what to do.")
+            }
+            if (state.syncConflictCount == 0) item { InfoCard { Text("No changes need review.", modifier = Modifier.testTag("sync_review_empty")) } }
+            state.taskSyncConflicts.forEach { (id, conflict) -> item(key = "task_$id") {
+                val task = state.tasks.firstOrNull { it.id == id }
+                val locked = conflict.status != TaskStatus.DONE && state.submissions.filter { it.taskId == id }.maxByOrNull { it.submittedAt }?.status in listOf(ReviewStatus.SUBMITTED, ReviewStatus.APPROVED)
+                InfoCard {
+                    Text(task?.title ?: "Task no longer assigned", style = MaterialTheme.typography.titleMedium)
+                    Text("Your attempted change: ${conflict.status.displayLabel()}")
+                    Text("Server version: ${task?.status?.displayLabel() ?: "No longer assigned"}")
+                    Text(conflict.reason, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { model.resolveTaskSyncConflict(id, false) }, enabled = !state.refreshing, modifier = Modifier.testTag("keep_server_task_$id")) { Text("Keep server version") }
+                    if (task != null && !locked) OutlinedButton(onClick = { model.resolveTaskSyncConflict(id, true) }, enabled = !state.refreshing, modifier = Modifier.testTag("retry_conflict_task_$id")) { Text("Retry my change") }
+                    if (locked) Text("A submitted or approved result prevents reopening. Contact your coordinator if it needs changing.", style = MaterialTheme.typography.bodySmall)
+                }
+            } }
+            state.readSyncConflicts.forEach { (id, reason) -> item(key = "read_$id") {
+                val announcement = state.announcements.firstOrNull { it.id == id }
+                InfoCard {
+                    Text(announcement?.title ?: "Announcement no longer available", style = MaterialTheme.typography.titleMedium)
+                    Text("Your attempted change: mark as read")
+                    Text(reason, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { model.resolveReadSyncConflict(id, false) }, enabled = !state.refreshing, modifier = Modifier.testTag("keep_server_read_$id")) { Text("Keep server version") }
+                    if (announcement != null) OutlinedButton(onClick = { model.resolveReadSyncConflict(id, true) }, enabled = !state.refreshing, modifier = Modifier.testTag("retry_conflict_read_$id")) { Text("Retry mark as read") }
+                }
+            } }
+        }
+    }
+}
+
+private fun TaskStatus.displayLabel() = name.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase)
+
+@Composable
 @OptIn(ExperimentalLayoutApi::class)
 fun SettingsScreen(model: MainViewModel, onBack: () -> Unit) {
     val state by model.uiState.collectAsStateWithLifecycle()

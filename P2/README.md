@@ -32,15 +32,17 @@ Before distributing this updated client, the backend owner must review and apply
 
 The migration adds `submit_incident_idempotent`, retains the P1 `submit_incident` signature, and prevents client deletion of photos referenced by incidents. Verify own-account reads, duplicate/concurrent UUID retries, task/location validation, MIME/size checks and concurrent photo deletion before rollout. Existing P1 snapshots load without the optional incident UUID; the new client persists one before sending. Old clients retain their RPC but do not gain cross-request idempotency.
 
-Uncertain incident responses keep uploaded photos until a successful lookup proves they are unused; do not bulk-delete uploads without checking incident references. Permanently rejected task/read changes remain as account-isolated visible conflicts while unrelated changes and snapshots continue syncing. Unreadable or unsupported local snapshots stay untouched behind a retry-only error screen.
+Uncertain incident responses keep uploaded photos until a successful lookup proves they are unused; do not bulk-delete uploads without checking incident references. Permanently rejected task/read changes remain as account-isolated conflicts while unrelated changes and snapshots continue syncing. Open **Review** in the connection banner or **You → Review saved changes** to compare the attempted change with the server version. Keep the server version, or retry an available/unlocked assignment. Removed announcements can be acknowledged without being endlessly retried. Choosing a new task/read action replaces the old conflict with a pending update; successful synchronization clears it. Unreadable or unsupported local snapshots stay untouched behind a retry-only error screen.
+
+**Deployment verification is still pending.** On 2 December, the configured authentication settings endpoint returned HTTP 200, but the connected management account did not have access to the team's project. This does not verify sign-in, RPC deployment, photo permissions or synchronization. The app keeps the report draft and gives a coordinator-facing explanation if the incident RPC is missing; it does not silently fall back to the older non-idempotent operation.
 
 ## Updating an existing phone
 
-The final app is **1.0.0, version code 8**. It deliberately retains application ID **no.dte2503.volunteer.p1** and compatible local storage so it can update the P1 installation.
+The final patch is **1.0.1, version code 9**. It deliberately retains application ID **no.dte2503.volunteer.p1** and compatible local storage so it can update the P1 and initial P2 installations.
 
-Build output: app/build/outputs/apk/debug/app-debug.apk. The validated local copy is deliverables/ArenaCompanion-v1.0.0-debug.apk.
+Build output: app/build/outputs/apk/debug/app-debug.apk. The latest local copy is deliverables/ArenaCompanion-v1.0.1-debug.apk.
 
-On the Galaxy S24 Ultra, copy that APK to Downloads, open it in **My Files**, and choose **Update**. Keep the existing app installed to retain saved data. Under **You**, verify version 1.0.0. A teammate's debug certificate can differ; a signature-conflict message needs checking before uninstalling anything.
+On the Galaxy S24 Ultra, copy that APK to Downloads, open it in **My Files**, and choose **Update**. Keep the existing app installed to retain saved data. Under **You**, verify version 1.0.1. A teammate's debug certificate can differ; a signature-conflict message needs checking before uninstalling anything.
 
 ## Final product
 
@@ -53,8 +55,8 @@ On the Galaxy S24 Ultra, copy that APK to Downloads, open it in **My Files**, an
 - **Inbox:** briefings/announcements, read state, task activity and coordinator conversations with persistent drafts.
 - **Shift handover:** outstanding assignments, completion counts, a saved note and honest pending-sync status. Preview and share through Android's chooser; works from cached data and does not share GPS coordinates.
 - **Settings:** saved System/Light/Dark appearance, outdoor marker size and foreground arrival-alert preferences.
-- **About:** purpose, project/domain, team credit and external-data/library acknowledgements. Individual credit names can be supplied by the team later.
-- **On-site actions:** QR/checkpoint check-in with duplicate protection and incident reporting with drafts and optional photos.
+- **About:** purpose, project/domain, Balint, 傲天儿 and 钦澜, plus external-data/library acknowledgements.
+- **On-site actions:** QR/checkpoint check-in with duplicate protection and incident reporting with drafts and optional photos. Saved report identities survive retries; form controls are disabled while sending. Demo report retries also reuse an already-saved receipt after a draft-clear failure.
 
 Tablet/landscape layouts use a navigation rail; wide map layouts show the map and point list side by side. Forms/lists scroll, appearance options wrap, and controls have readable text labels and accessibility descriptions.
 
@@ -70,7 +72,7 @@ Weather comes from Open-Meteo for the fixed Narvik coordinate; it has source/tim
 
 ## Testing
 
-The app/test APKs build successfully. **55 unit tests and all 20 local Android cases passed**; lint reported **0 errors and 39 warnings**. The Android total includes a focused rerun after correcting two test-readiness waits. The suite covers repositories, storage/results, navigation, filtering, P1 compatibility and handover/account isolation. Detailed methods and observations are in the repository's docs/TEST_REPORT.md.
+Version **1.0.1** and its Android test APK build successfully. **78 unit tests and all 25 distinct local Android cases passed**; lint reported **0 errors and 15 warnings**. The Android total combines 24 cases from the full run with the conflict-review case's focused pass after making the test await enabled buttons between refreshes. No application assertions were removed. Coverage includes repositories, incident retries/transport, startup recovery, conflict decisions, storage/results, navigation, filtering, P1 compatibility and handover/account isolation. Detailed observations are in docs/TEST_REPORT.md.
 
 | Test scenario | Expected | Observed |
 | --- | --- | --- |
@@ -87,6 +89,12 @@ The app/test APKs build successfully. **55 unit tests and all 20 local Android c
 | Real network loss and reconnection | Show offline state immediately and recover without restarting | Passed using the emulator's actual network controls. |
 | Offline process restart | Keep a changed task, theme, draft and facilities after force-stop/relaunch | Passed: task_03 remained In progress, with the existing draft/theme and all nine facilities retained. |
 | Task-result submission | Stable drafts/IDs, review restrictions and failure recovery | Passed with controlled services. |
+| Incident response loss/cancellation | Keep the saved retry identity and avoid deleting a referenced photo | Passed in repository and controlled HTTP transport tests; live database concurrency remains unverified. |
+| Demo receipt followed by storage failure | Retrying after restart reuses the saved report and photo | Passed; one report/attachment remains. |
+| Permanent sync conflicts | Keep rejected intent visible without blocking other updates; allow keep-server/retry decisions | Passed in unit and Android UI tests, including recreation and reviewed-result restrictions. |
+| Damaged/future saved files | Preserve the original file, block writes and recover using a valid snapshot | Passed in Android file-store and startup-screen tests. |
+
+The final APK update from P1 to **1.0.1** was checked again on 2 December. Native Android GPS stayed fresh for **81 seconds** at approximately 5 m accuracy; permission denial/recovery, real network loss/reconnection, offline GPS and a task change surviving force-stop/relaunch were also checked again. Facility markers were visually reviewed in the final dark theme; category contrast passed the unit checks. The copied APK's SHA-256 is **7930742BE8B97620B91AE424515BB13C274AC31EB57F26C3B78B9F33B8A935A2**.
 
 Native Android permission denial/recovery, location-service recovery, offline GPS and light/dark map appearance were also checked. Emulator GPS injections are distinct from a physical phone's sensor readings. Live account authentication/RPC/photo upload and physical S24 Ultra results are not claimed as tested.
 
@@ -101,7 +109,7 @@ The app's **You → Check this device** log lets the team save and export genuin
 - Walking estimates assume 4 km/h over straight-line distance. The dashed direction line is not a routed, accessible or terrain-aware walking path; it is limited to destinations within 20 km.
 - New map imagery needs internet. Cached markers/data and GPS do not guarantee offline tiles for unvisited locations or zoom levels.
 - Messages, incident/check-in submissions and task-result submissions need connectivity for real accounts. Their drafts are retained; the app does not claim all operations are automatically queued.
-- The outbox handles this device's task/read changes; general cross-user conflict resolution and a coordinator administration UI are outside this Android client.
+- The outbox handles this device's task/read changes, including explicit review of permanent rejections; general cross-user merging and a coordinator administration UI are outside this Android client.
 - Photo access may be revoked by Android; reselect an inaccessible attachment. JPEG/PNG/WebP up to 5 MB are accepted.
 - The UI is English. No AI, nearby-person tracking or unsupported background sensor feature is claimed.
 - Uninstalling/clearing data removes local drafts and caches.
@@ -118,6 +126,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\package.ps1 -Tea
 
 This produces deliverables/DTE_2503_26_G1_P2.zip containing the Android Studio project, final P2 video and this README. Credentials, APKs, IDE files, caches, build output and development logs are excluded. Submit through the course's required channel; GitHub sharing is separate.
 
+Before submission:
+
+1. Have the backend owner confirm/review the incident migration above, and use the team's designated test accounts to verify sign-in, task/read synchronization, reporting/photos and retry protection. State any service limitation honestly in the demonstration and README.
+2. Update the S24 Ultra, verify **1.0.1**, and record genuine observations under **You → Check this device** for navigation, maps, GPS/permissions, saving, offline use and reconnection.
+3. Make a new five-minute P2 recording using the guide. Show the phone's real GPS and distinguish practice/demo actions from live operations. Check the video with sound before packaging.
+4. Run the packaging command, open the ZIP and verify the **P2/** project, **ArenaCompanion-P2-5min-demo.mp4** and **README.md**. Upload that ZIP to the teacher's submission page. All team members must also participate in the final presentation.
+
+The final P2 recording is not yet present in this working copy. The packaging script deliberately stops until it is supplied; an empty placeholder or the old P1 video is not a completed submission. Deliverables are ignored by Git to avoid committing large/generated files; share the finished video/ZIP through the team's agreed file-sharing channel as needed.
+
 ## Credits
 
-G1 development team. Map data © OpenStreetMap contributors (openstreetmap.org/copyright), rendered by osmdroid. Weather: Open-Meteo (CC BY 4.0). QR scanning: ZXing Embedded. UI: Jetpack Compose, Material 3/Material Icons and code-drawn mountain branding.
+G1 development team: **Balint · 傲天儿 · 钦澜** (display names supplied by the team). Map data © OpenStreetMap contributors (openstreetmap.org/copyright), rendered by osmdroid. Weather: Open-Meteo (CC BY 4.0). QR scanning: ZXing Embedded. UI: Jetpack Compose, Material 3/Material Icons and code-drawn mountain branding.

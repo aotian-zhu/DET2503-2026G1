@@ -24,7 +24,7 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun ProfileScreen(model: MainViewModel, onLogout: () -> Unit, onDeviceChecks: () -> Unit, onSettings: () -> Unit = {}, onAbout: () -> Unit = {}, onHandover: () -> Unit = {}) {
+fun ProfileScreen(model: MainViewModel, onLogout: () -> Unit, onDeviceChecks: () -> Unit, onSettings: () -> Unit = {}, onAbout: () -> Unit = {}, onHandover: () -> Unit = {}, onSyncReview: () -> Unit = {}) {
     val state by model.uiState.collectAsStateWithLifecycle()
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.fillMaxSize().testTag("profile_screen")) {
         item {
@@ -83,6 +83,7 @@ fun ProfileScreen(model: MainViewModel, onLogout: () -> Unit, onDeviceChecks: ()
                 Text(when {
                     state.isDemoMode -> "Demo changes are saved on this phone. They are not sent to the event service."
                     state.refreshing -> "Synchronizing saved updates…"
+                    state.syncConflictCount > 0 -> "${state.syncConflictCount} saved changes need review. Other updates can still sync."
                     state.pendingCount > 0 -> "${state.pendingCount} saved task or read updates waiting to sync."
                     state.syncError != null -> state.syncError.orEmpty()
                     else -> "All task and read updates are synchronized."
@@ -92,6 +93,7 @@ fun ProfileScreen(model: MainViewModel, onLogout: () -> Unit, onDeviceChecks: ()
                 }
                 Text(if (state.isOnline) "Internet available" else "Offline · Your saved shift remains available", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                 if (!state.isDemoMode) TextButton(onClick = model::refresh, enabled = state.isOnline && !state.refreshing, modifier = Modifier.testTag("retry_sync")) { Text("Refresh and retry sync") }
+                if (state.syncConflictCount > 0) TextButton(onClick = onSyncReview, modifier = Modifier.testTag("review_sync_profile")) { Text("Review saved changes") }
             }
         }
         item {

@@ -41,6 +41,8 @@ data class AppUiState(
     val refreshing: Boolean = false,
     val pendingCount: Int = 0,
     val syncError: String? = null,
+    val taskSyncConflicts: Map<String, TaskSyncConflict> = emptyMap(),
+    val readSyncConflicts: Map<String, String> = emptyMap(),
     val weatherError: String? = null,
     val errorMessage: String? = null,
     val actionMessage: String? = null,
@@ -84,6 +86,7 @@ data class AppUiState(
     val conversations get() = data.conversations
     val signedInName get() = profile.displayName
     val signedInEmail get() = profile.email
+    val syncConflictCount get() = taskSyncConflicts.size + readSyncConflicts.size
 }
 
 // Compose only observes this StateFlow. Repositories own network, persistence and sync.
@@ -98,11 +101,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isLoggedIn = saved.sessionMode != SessionMode.NONE && saved.activeData != null,
             isDemoMode = saved.sessionMode != SessionMode.REMOTE, hasBackend = repository.hasBackend,
             isOnline = online, refreshing = refresh.refreshing, pendingCount = saved.pendingCount,
-            syncError = if (saved.sessionMode == SessionMode.REMOTE) listOfNotNull(
-                refresh.syncError,
-                saved.activeAccount?.taskSyncConflicts?.takeIf { it.isNotEmpty() }?.entries?.joinToString("\n") { (id, conflict) -> "Task $id (${conflict.status}) conflict: ${conflict.reason}. Local change retained for review." },
-                saved.activeAccount?.readSyncConflicts?.takeIf { it.isNotEmpty() }?.entries?.joinToString("\n") { (id, reason) -> "Announcement $id conflict: $reason." },
-            ).takeIf { it.isNotEmpty() }?.joinToString("\n") else null, weatherError = refresh.weatherError,
+            syncError = if (saved.sessionMode == SessionMode.REMOTE && refresh.syncError != null) {
+                if (saved.pendingCount > 0) "Some saved updates are still waiting. Refresh to retry."
+                else if (saved.activeAccount?.let { it.taskSyncConflicts.isNotEmpty() || it.readSyncConflicts.isNotEmpty() } == true) null
+                else "Latest account data could not refresh. Your saved shift is kept."
+            } else null,
+            taskSyncConflicts = if (saved.sessionMode == SessionMode.REMOTE) saved.activeAccount?.taskSyncConflicts.orEmpty() else emptyMap(),
+            readSyncConflicts = if (saved.sessionMode == SessionMode.REMOTE) saved.activeAccount?.readSyncConflicts.orEmpty() else emptyMap(),
+            weatherError = refresh.weatherError,
             errorMessage = temp.error, actionMessage = temp.notice, data = saved.activeData ?: MockRepository.data,
             currentPosition = demoWalkPoints.firstOrNull { it.id == temp.demoWalkPointId && saved.sessionMode == SessionMode.DEMO }?.position ?: temp.position,
             accuracyMetres = if (temp.demoWalkPointId != null && saved.sessionMode == SessionMode.DEMO) 5f else temp.accuracyMetres,
@@ -241,6 +247,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun markAnnouncementRead(id: String) = runAction { repository.markAnnouncementRead(id); repository.refresh() }
+    fun resolveTaskSyncConflict(id: String, retry: Boolean) = runAction { repository.resolveTaskSyncConflict(id, retry); repository.refresh() }
+    fun resolveReadSyncConflict(id: String, retry: Boolean) = runAction { repository.resolveReadSyncConflict(id, retry); repository.refresh() }
     fun openConversation(taskId: String?) {
         transient.update { it.copy(conversationTaskId = taskId) }
         if (taskId != null) runAction { repository.readConversation(taskId) }

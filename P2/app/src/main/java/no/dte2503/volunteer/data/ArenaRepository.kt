@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 class ResultsNotDeployedException : IllegalStateException("Task results are not enabled for this event yet. Your draft is saved. Ask your coordinator for help.")
+class IncidentsNotDeployedException : IllegalStateException("Incident reporting is not enabled for this event yet. Your draft is saved. Ask your coordinator to enable it, then retry.")
 
 data class RefreshStatus(val refreshing: Boolean = false, val syncError: String? = null, val weatherError: String? = null, val resultsError: String? = null)
 
@@ -102,7 +103,7 @@ class ArenaRepository(
                 if (saved.sessionMode != SessionMode.REMOTE) updated.copy(demoTaskUpdates = (listOf(event) + saved.demoTaskUpdates).take(40)) else {
                     val id = requireNotNull(saved.activeUserId)
                     val account = requireNotNull(updated.accounts[id])
-                    updated.copy(accounts = updated.accounts + (id to account.copy(pendingTaskStatuses = account.pendingTaskStatuses + (taskId to status), taskUpdates = (listOf(event) + account.taskUpdates).take(40))))
+                    updated.copy(accounts = updated.accounts + (id to account.copy(pendingTaskStatuses = account.pendingTaskStatuses + (taskId to status), taskSyncConflicts = account.taskSyncConflicts - taskId, taskUpdates = (listOf(event) + account.taskUpdates).take(40))))
                 }
             }
         }
@@ -126,13 +127,52 @@ class ArenaRepository(
         saved.copy(deviceChecks = saved.deviceChecks + (id to result))
     }
 
-    suspend fun markAnnouncementRead(id: String) = store.update { saved ->
+    suspend fun markAnnouncementRead(id: String) = operationMutex.withLock { store.update { saved ->
         val updated = updateActive(saved) { data -> data.copy(announcements = data.announcements.map { if (it.id == id) it.copy(isRead = true) else it }) }
         if (saved.sessionMode != SessionMode.REMOTE) updated else {
             val user = requireNotNull(saved.activeUserId)
             val account = requireNotNull(updated.accounts[user])
-            updated.copy(accounts = updated.accounts + (user to account.copy(pendingReadIds = account.pendingReadIds + id)))
+            updated.copy(accounts = updated.accounts + (user to account.copy(pendingReadIds = account.pendingReadIds + id, readSyncConflicts = account.readSyncConflicts - id)))
         }
+    } }
+
+    suspend fun resolveTaskSyncConflict(taskId: String, retry: Boolean) = operationMutex.withLock {
+        store.update { saved ->
+            check(saved.sessionMode == SessionMode.REMOTE) { "Open your volunteer account first." }
+            val user = requireNotNull(saved.activeUserId)
+            val account = requireNotNull(saved.accounts[user])
+            val conflict = account.taskSyncConflicts[taskId] ?: return@update saved
+            var next = account.copy(taskSyncConflicts = account.taskSyncConflicts - taskId)
+            if (retry) {
+                require(account.data.tasks.any { it.id == taskId }) { "This task is no longer assigned to you. Keep the server version." }
+                check(conflict.status == TaskStatus.DONE || account.submissions.filter { it.taskId == taskId }.maxByOrNull { it.submittedAt }?.status !in listOf(ReviewStatus.SUBMITTED, ReviewStatus.APPROVED)) { "A submitted or approved result prevents reopening this task." }
+                next = next.copy(
+                    data = next.data.copy(tasks = next.data.tasks.map { if (it.id == taskId) it.copy(status = conflict.status) else it }),
+                    pendingTaskStatuses = next.pendingTaskStatuses + (taskId to conflict.status),
+                )
+            }
+            saved.copy(accounts = saved.accounts + (user to next))
+        }
+        mutableRefresh.value = mutableRefresh.value.copy(syncError = null)
+    }
+
+    suspend fun resolveReadSyncConflict(id: String, retry: Boolean) = operationMutex.withLock {
+        store.update { saved ->
+            check(saved.sessionMode == SessionMode.REMOTE) { "Open your volunteer account first." }
+            val user = requireNotNull(saved.activeUserId)
+            val account = requireNotNull(saved.accounts[user])
+            if (id !in account.readSyncConflicts) return@update saved
+            var next = account.copy(readSyncConflicts = account.readSyncConflicts - id)
+            if (retry) {
+                require(account.data.announcements.any { it.id == id }) { "This announcement is no longer available. Keep the server version." }
+                next = next.copy(
+                    data = next.data.copy(announcements = next.data.announcements.map { if (it.id == id) it.copy(isRead = true) else it }),
+                    pendingReadIds = next.pendingReadIds + id,
+                )
+            }
+            saved.copy(accounts = saved.accounts + (user to next))
+        }
+        mutableRefresh.value = mutableRefresh.value.copy(syncError = null)
     }
 
     suspend fun readConversation(taskId: String) = store.update { saved -> updateActive(saved) { data ->
@@ -234,15 +274,18 @@ class ArenaRepository(
             backend.submitIncident(submitted.copy(description = submitted.description.trim()), bytes, mime)
         } else {
             val id = requireNotNull(submitted.id)
-            val path = bytes?.let { requireNotNull(photos).save(id, it, requireNotNull(mime)) }
-            val result = IncidentReceipt(id, Instant.now().toString(), path)
-            try { store.update { it.copy(demoIncidents = it.demoIncidents + SavedIncident(submitted, result)) } }
-            catch (error: Exception) {
-                if (error is CancellationException) throw error
-                path?.let { photos?.delete(it) }
-                throw error
+            // A receipt may already be saved if the final draft-clear write failed.
+            owner.demoIncidents.firstOrNull { it.receipt.id == id }?.receipt ?: run {
+                val path = bytes?.let { requireNotNull(photos).save(id, it, requireNotNull(mime)) }
+                val result = IncidentReceipt(id, Instant.now().toString(), path)
+                try { store.update { it.copy(demoIncidents = it.demoIncidents + SavedIncident(submitted, result)) } }
+                catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    path?.let { photos?.delete(it) }
+                    throw error
+                }
+                result
             }
-            result
         }
         store.update { saved ->
             check(saved.sessionMode == owner.sessionMode && saved.activeUserId == owner.activeUserId) { "The account changed. Reopen your report." }
@@ -352,7 +395,7 @@ class ArenaRepository(
                         if (failure == null) {
                             store.update { saved ->
                                 val current = requireNotNull(saved.accounts[userId])
-                                saved.copy(accounts = saved.accounts + (userId to current.copy(pendingTaskStatuses = current.pendingTaskStatuses - id)))
+                                saved.copy(accounts = saved.accounts + (userId to current.copy(pendingTaskStatuses = current.pendingTaskStatuses - id, taskSyncConflicts = current.taskSyncConflicts - id)))
                             }
                         } else {
                             val reason = pendingRejection(failure)
@@ -365,7 +408,7 @@ class ArenaRepository(
                         if (failure == null) {
                             store.update { saved ->
                                 val current = requireNotNull(saved.accounts[userId])
-                                saved.copy(accounts = saved.accounts + (userId to current.copy(pendingReadIds = current.pendingReadIds - id)))
+                                saved.copy(accounts = saved.accounts + (userId to current.copy(pendingReadIds = current.pendingReadIds - id, readSyncConflicts = current.readSyncConflicts - id)))
                             }
                         } else {
                             val reason = pendingRejection(failure)

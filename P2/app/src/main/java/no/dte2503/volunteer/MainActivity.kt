@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -95,7 +96,7 @@ private fun VolunteerApp(model: MainViewModel, state: AppUiState) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "home"
-    val workflow = route.startsWith("actions") || route in listOf("device-checks", "settings", "about", "handover")
+    val workflow = route.startsWith("actions") || route in listOf("device-checks", "settings", "about", "handover", "sync-review")
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.errorMessage, state.actionMessage) {
@@ -129,16 +130,18 @@ private fun VolunteerApp(model: MainViewModel, state: AppUiState) {
                         TextButton(onClick = model::requestLocationRefresh) { Text("Use GPS") }
                     }
                 }
-                if (!state.isOnline || state.pendingCount > 0 || state.syncError != null) {
+                if (!state.isOnline || state.pendingCount > 0 || state.syncError != null || state.syncConflictCount > 0) {
                     Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (!state.isOnline) Icons.Rounded.CloudOff else Icons.Rounded.Sync, null, Modifier.size(16.dp))
                             Text(when {
                                 !state.isOnline && state.pendingCount > 0 -> "Offline · ${state.pendingCount} updates waiting to sync"
                                 !state.isOnline -> "Offline · Your saved shift is available"
+                                state.syncConflictCount > 0 -> "${state.syncConflictCount} saved changes need review"
                                 state.syncError != null -> state.syncError
                                 else -> "${state.pendingCount} saved updates waiting to sync"
-                            }, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
+                            }, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (state.syncConflictCount > 0) TextButton(onClick = { nav.navigate("sync-review") }, modifier = Modifier.testTag("review_sync_banner")) { Text("Review") }
                         }
                     }
                 }
@@ -179,12 +182,13 @@ private fun VolunteerApp(model: MainViewModel, state: AppUiState) {
             composable("tasks") { RefreshableScreen(model, "pull_refresh_tasks") { TasksScreen(model, { taskId -> model.openConversation(taskId); nav.openTopLevel("inbox") }, { taskId -> model.selectTask(taskId); nav.openTopLevel("map") }) } }
             composable("map") { MapScreen(model) }
             composable("inbox") { RefreshableScreen(model, "pull_refresh_inbox") { InboxScreen(model) } }
-            composable("profile") { RefreshableScreen(model, "pull_refresh_profile") { ProfileScreen(model, model::logout, onDeviceChecks = { nav.navigate("device-checks") }, onSettings = { nav.navigate("settings") }, onAbout = { nav.navigate("about") }, onHandover = { nav.navigate("handover") }) } }
+            composable("profile") { RefreshableScreen(model, "pull_refresh_profile") { ProfileScreen(model, model::logout, onDeviceChecks = { nav.navigate("device-checks") }, onSettings = { nav.navigate("settings") }, onAbout = { nav.navigate("about") }, onHandover = { nav.navigate("handover") }, onSyncReview = { nav.navigate("sync-review") }) } }
             composable("actions/{section}") { entry -> WorkflowScreen(model, entry.arguments?.getString("section") ?: "checkin") { nav.popBackStack() } }
             composable("device-checks") { DeviceChecksScreen(model) { nav.popBackStack() } }
             composable("settings") { SettingsScreen(model) { nav.popBackStack() } }
             composable("about") { AboutScreen { nav.popBackStack() } }
             composable("handover") { HandoverScreen(model) { nav.popBackStack() } }
+            composable("sync-review") { SyncReviewScreen(model) { nav.popBackStack() } }
         }
         }
     }

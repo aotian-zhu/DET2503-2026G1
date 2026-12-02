@@ -85,6 +85,16 @@ class IncidentTransportTest {
         }
     }
 
+    @Test fun missingRpcKeepsSavedIdentityAndExplainsBackendRequirementWithoutLegacyFallback() = runTest {
+        val engine = IncidentEngine(missingRpc = true)
+        withBackend(engine) { backend ->
+            assertTrue(runCatching { backend.submitIncident(draft, null, null) }.exceptionOrNull() is IncidentsNotDeployedException)
+            assertEquals(listOf(incidentId), engine.ids)
+            assertEquals(0, engine.uploads)
+            assertEquals(0, engine.deletes)
+        }
+    }
+
     private suspend fun withBackend(engine: IncidentEngine, test: suspend (SupabaseVolunteerRepository) -> Unit) {
         val client = createSupabaseClient("https://incident-test.invalid", "fixture-key") {
             httpEngine = engine
@@ -104,7 +114,7 @@ class IncidentTransportTest {
     }
 
     private inner class IncidentEngine(
-        var commit: Boolean = true, var loseResponse: Boolean = false, var failRecovery: Boolean = false, val cancel: Boolean = false,
+        var commit: Boolean = true, var loseResponse: Boolean = false, var failRecovery: Boolean = false, val cancel: Boolean = false, val missingRpc: Boolean = false,
     ) : HttpClientEngineBase("isolated-incident-test") {
         override val config = HttpClientEngineConfig()
         override val supportedCapabilities = setOf(io.ktor.client.plugins.HttpTimeoutCapability)
@@ -118,6 +128,7 @@ class IncidentTransportTest {
         val ids = mutableListOf<String>()
         override suspend fun execute(data: HttpRequestData): HttpResponseData {
             val path = data.url.encodedPath
+            var responseStatus = HttpStatusCode.OK
             val body = when {
                 path == "/auth/v1/token" -> """{"access_token":"fixture-token","token_type":"bearer","expires_in":3600,"refresh_token":"fixture-refresh","user":{"id":"$userId","aud":"authenticated","role":"authenticated","email":"fixture@example.org","app_metadata":{},"user_metadata":{},"created_at":"2026-12-01T00:00:00Z"}}"""
                 path == "/rest/v1/incidents" -> {
@@ -139,14 +150,19 @@ class IncidentTransportTest {
                     val json = Json.parseToJsonElement((data.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()).jsonObject
                     ids += json.getValue("incident_id").jsonPrimitive.content
                     if (cancel) throw CancellationException("Cancelled request")
-                    committed = commit
-                    if (loseResponse) throw IOException("Response lost")
-                    receipt()
+                    if (missingRpc) {
+                        responseStatus = HttpStatusCode.NotFound
+                        """{"code":"PGRST202","message":"Could not find the function public.submit_incident_idempotent in the schema cache","details":null,"hint":null}"""
+                    } else {
+                        committed = commit
+                        if (loseResponse) throw IOException("Response lost")
+                        receipt()
+                    }
                 }
                 path.startsWith("/storage/v1/object/incident-photos") && data.method == HttpMethod.Delete -> { deletes++; "[]" }
                 else -> error("Unexpected isolated request: ${data.method.value} $path")
             }
-            return HttpResponseData(HttpStatusCode.OK, GMTDate(), Headers.build { append(HttpHeaders.ContentType, "application/json") }, HttpProtocolVersion.HTTP_1_1, ByteReadChannel(body), callContext())
+            return HttpResponseData(responseStatus, GMTDate(), Headers.build { append(HttpHeaders.ContentType, "application/json") }, HttpProtocolVersion.HTTP_1_1, ByteReadChannel(body), callContext())
         }
         private fun receipt() = buildJsonArray { add(buildJsonObject {
             put("id", incidentId); put("submitted_at", "2026-12-01T00:00:00Z"); put("photo_path", photoPath?.let(::JsonPrimitive) ?: JsonNull)

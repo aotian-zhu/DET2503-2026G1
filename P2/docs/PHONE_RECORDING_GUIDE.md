@@ -2,9 +2,11 @@
 
 ## Update the Galaxy S24 Ultra
 
-Connect by USB → File transfer. Copy deliverables/ArenaCompanion-v1.0.0-debug.apk to the phone's Download folder. In My Files → Downloads, tap it and choose **Update**. Keep the existing installation/data. Allow My Files to install the known project APK if requested; if Samsung explicitly blocks it with Auto Blocker, temporarily change that setting only for this installation and restore it afterward.
+Connect by USB → File transfer. Copy deliverables/ArenaCompanion-v1.0.1-debug.apk to the phone's Download folder. In My Files → Downloads, tap it and choose **Update**. Keep the existing installation/data. Allow My Files to install the known project APK if requested; if Samsung explicitly blocks it with Auto Blocker, temporarily change that setting only for this installation and restore it afterward.
 
-Open **You** and verify version **1.0.0**. Check an existing draft/task to confirm data survived. Individual About credit names can be filled in later without changing this workflow.
+Open **You** and verify version **1.0.1**. Check an existing draft/task to confirm data survived. About now displays Balint, 傲天儿 and 钦澜.
+
+Before recording real-account reporting, have the backend owner confirm deployment of **supabase/migrations/20261201_incident_idempotency.sql** and verify an approved test account's report/photo workflow. Deployment could not be checked with the connected management account. The demo remains available; describe demo reports as local and do not claim server synchronization from them.
 
 P2 requests **five minutes**. Prepare a new recording in portrait with readable text, Do not disturb, 1080p and microphone audio. Make a short sound test. Visit the map online first. If you are outside Narvik, show your actual GPS accurately and clearly label Demo walk as practice.
 
@@ -56,3 +58,5 @@ Upload the resulting **DTE_2503_26_G1_P2.zip** through the teacher's submission 
 For the live presentation, distribute product demonstration, implementation choices, and challenges/lessons between team members; the teacher expects everyone's participation.
 
 Useful implementation lessons to discuss: stationary GPS fixes must still refresh location; connectivity callbacks should use their event data; and UI tests must await saving/rotation and scroll lazy lists before interacting. These were checked and corrected during the final validation.
+
+The final patch also preserves incident retry identities, blocks form edits while sending and provides **Review saved changes** for rejected task/read updates. Describe the keep-server/retry decision if discussing synchronization. Submitted/approved task results still prevent reopening. A damaged saved snapshot is preserved behind a retry screen, rather than being silently reset.

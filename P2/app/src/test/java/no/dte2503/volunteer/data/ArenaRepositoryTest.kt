@@ -472,6 +472,116 @@ class ArenaRepositoryTest {
         assertEquals(draft, store.state.value.incidentDraft.copy(id = null))
     }
 
+    @Test fun reviewCanKeepServerVersionOfflineWithoutResendingRejectedAttempt() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val online = MutableStateFlow(true)
+        val repo = repository(store, online, backend)
+        repo.signIn("volunteer@example.org", "password")
+        repo.reopenTask("task_01")
+        backend.taskFailures = mapOf("task_01" to rpcFailure("Submitted or approved result prevents reopening"))
+        repo.refresh()
+        online.value = false
+        repo.resolveTaskSyncConflict("task_01", retry = false)
+        val reopened = Json.decodeFromString<LocalState>(Json.encodeToString(store.state.value))
+        assertTrue(reopened.activeAccount!!.taskSyncConflicts.isEmpty())
+        assertEquals(0, reopened.pendingCount)
+        assertEquals(TaskStatus.DONE, reopened.activeData!!.tasks.first { it.id == "task_01" }.status)
+        assertEquals(listOf("task_01"), backend.updatedTaskIds)
+        assertNull(repo.refreshStatus.value.syncError)
+    }
+
+    @Test fun reviewRetrySurvivesRestartAndSyncsWhenAllowed() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend()
+        val online = MutableStateFlow(true)
+        val repo = repository(store, online, backend)
+        repo.signIn("volunteer@example.org", "password")
+        repo.reopenTask("task_01")
+        backend.taskFailures = mapOf("task_01" to rpcFailure("Submitted or approved result prevents reopening"))
+        repo.refresh()
+        online.value = false
+        repo.resolveTaskSyncConflict("task_01", retry = true)
+        val reopened = MemoryStore(Json.decodeFromString<LocalState>(Json.encodeToString(store.state.value)))
+        assertTrue(reopened.state.value.activeAccount!!.taskSyncConflicts.isEmpty())
+        assertEquals(mapOf("task_01" to TaskStatus.IN_PROGRESS), reopened.state.value.activeAccount!!.pendingTaskStatuses)
+        backend.taskFailures = emptyMap()
+        online.value = true
+        repository(reopened, online, backend).refresh()
+        assertEquals(0, reopened.state.value.pendingCount)
+        assertEquals(TaskStatus.IN_PROGRESS, backend.data.tasks.first { it.id == "task_01" }.status)
+    }
+
+    @Test fun newTaskAndReadIntentsSupersedeOnlyTheirOwnOldConflicts() = runTest {
+        val data = MockRepository.data
+        val old = TaskSyncConflict(TaskStatus.DONE, "Invalid task status")
+        val store = MemoryStore(LocalState(sessionMode = SessionMode.REMOTE, activeUserId = data.profile.id, accounts = mapOf(
+            data.profile.id to CachedAccount(data, taskSyncConflicts = mapOf("task_03" to old, "task_01" to old), readSyncConflicts = mapOf("announcement_01" to "Announcement not found")),
+            "other-user" to CachedAccount(data, taskSyncConflicts = mapOf("task_03" to old)),
+        )))
+        val repo = repository(store, MutableStateFlow(false))
+        repo.advanceTask("task_03")
+        repo.markAnnouncementRead("announcement_01")
+        assertEquals(setOf("task_01"), store.state.value.activeAccount!!.taskSyncConflicts.keys)
+        assertTrue(store.state.value.activeAccount!!.readSyncConflicts.isEmpty())
+        assertEquals(2, store.state.value.pendingCount)
+        assertEquals(mapOf("task_03" to old), store.state.value.accounts["other-user"]!!.taskSyncConflicts)
+    }
+
+    @Test fun conflictReviewCannotRetryRemovedAssignmentsOrLockedResults() = runTest {
+        val data = MockRepository.data
+        val conflict = TaskSyncConflict(TaskStatus.IN_PROGRESS, "Task not found or not assigned to current user")
+        val account = CachedAccount(data,
+            taskSyncConflicts = mapOf("removed-task" to conflict, "task_01" to conflict),
+            readSyncConflicts = mapOf("removed-announcement" to "Announcement not found"),
+            submissions = listOf(TaskSubmission("result", "task_01", "Finished", submittedAt = "2026-12-02T12:00:00Z", status = ReviewStatus.APPROVED)),
+        )
+        val store = MemoryStore(LocalState(sessionMode = SessionMode.REMOTE, activeUserId = data.profile.id, accounts = mapOf(data.profile.id to account)))
+        val repo = repository(store, MutableStateFlow(false))
+        val before = store.state.value
+        assertTrue(runCatching { repo.resolveTaskSyncConflict("removed-task", true) }.isFailure)
+        assertTrue(runCatching { repo.resolveTaskSyncConflict("task_01", true) }.isFailure)
+        assertTrue(runCatching { repo.resolveReadSyncConflict("removed-announcement", true) }.isFailure)
+        assertEquals(before, store.state.value)
+        repo.resolveTaskSyncConflict("removed-task", false)
+        repo.resolveReadSyncConflict("removed-announcement", false)
+        assertEquals(setOf("task_01"), store.state.value.activeAccount!!.taskSyncConflicts.keys)
+        assertTrue(store.state.value.activeAccount!!.readSyncConflicts.isEmpty())
+    }
+
+    @Test fun successfulReplayClearsLegacyOverlappingConflicts() = runTest {
+        val data = MockRepository.data
+        val store = MemoryStore(LocalState(sessionMode = SessionMode.REMOTE, activeUserId = data.profile.id, accounts = mapOf(data.profile.id to CachedAccount(
+            data, pendingTaskStatuses = mapOf("task_03" to TaskStatus.IN_PROGRESS), pendingReadIds = setOf("announcement_01"),
+            taskSyncConflicts = mapOf("task_03" to TaskSyncConflict(TaskStatus.DONE, "Invalid task status")),
+            readSyncConflicts = mapOf("announcement_01" to "Announcement not found"),
+        ))))
+        repository(store, MutableStateFlow(true), FakeBackend()).refresh()
+        assertEquals(0, store.state.value.pendingCount)
+        assertTrue(store.state.value.activeAccount!!.taskSyncConflicts.isEmpty())
+        assertTrue(store.state.value.activeAccount!!.readSyncConflicts.isEmpty())
+    }
+
+    @Test fun demoIncidentClearFailureRetryReusesReceiptAndPhoto() = runTest {
+        val store = MemoryStore(LocalState(sessionMode = SessionMode.DEMO))
+        var photoWrites = 0
+        val photos = object : PhotoStore {
+            override suspend fun save(id: String, bytes: ByteArray, mimeType: String): String { photoWrites++; return "private/$id.png" }
+            override suspend fun delete(path: String) = error("A saved receipt still references this photo")
+        }
+        val repo = ArenaRepository(store, MutableStateFlow(false), weather, photos = photos)
+        repo.saveDraft(IncidentDraft(description = "Missing route sign", photoUri = "content://saved/photo"))
+        store.failOnUpdate = store.updateCalls + 3 // Persist ID, save receipt, then fail clearing the draft.
+        assertTrue(runCatching { repo.submitIncident(store.state.value.incidentDraft, byteArrayOf(1), "image/png") }.exceptionOrNull() is IOException)
+        val first = store.state.value.demoIncidents.single().receipt
+        val reopened = MemoryStore(Json.decodeFromString<LocalState>(Json.encodeToString(store.state.value)))
+        val receipt = ArenaRepository(reopened, MutableStateFlow(false), weather, photos = photos).submitIncident(reopened.state.value.incidentDraft, byteArrayOf(1), "image/png")
+        assertEquals(first, receipt)
+        assertEquals(1, reopened.state.value.demoIncidents.size)
+        assertEquals(1, photoWrites)
+        assertEquals(IncidentDraft(), reopened.state.value.incidentDraft)
+    }
+
     @Test fun permanentConflictsSurviveRestartAndStayWithTheirAccount() = runTest {
         val store = MemoryStore()
         val backend = FakeBackend()
@@ -609,8 +719,10 @@ private fun rpcFailure(message: String, code: String = "P0001"): PostgrestRestEx
 private class MemoryStore(initial: LocalState = LocalState()) : LocalStore {
     override val state = MutableStateFlow(initial)
     var failWrites = false
+    var updateCalls = 0
+    var failOnUpdate: Int? = null
     override suspend fun initialize() = Unit
-    override suspend fun update(change: (LocalState) -> LocalState) { if (failWrites) throw IOException("Disk full"); state.value = change(state.value) }
+    override suspend fun update(change: (LocalState) -> LocalState) { updateCalls++; if (failWrites || updateCalls == failOnUpdate) throw IOException("Disk full"); state.value = change(state.value) }
 }
 
 private class FakeBackend : VolunteerRepository {
